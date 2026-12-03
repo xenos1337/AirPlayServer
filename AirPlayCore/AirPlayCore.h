@@ -46,6 +46,10 @@ typedef struct ApCallbacks
 	void(__cdecl* pinClosed)(int generation);
 	void(__cdecl* keyUp)(int virtualKey, int modifiers);
 	void(__cdecl* doubleClick)(void);
+	// Now-playing details from the sender. The pointers are only valid during
+	// the call. Strings are UTF-8; the image is JPEG or PNG.
+	void(__cdecl* trackInfoChanged)(const char* title, const char* artist, const char* album);
+	void(__cdecl* coverArtChanged)(const unsigned char* data, int size);
 } ApCallbacks;
 
 // Packed to 4 so the layout does not depend on 64-bit field alignment rules,
@@ -84,10 +88,12 @@ typedef struct ApStats
 	int audioStreamRate;    // Sender sample rate, 0 without audio
 	int audioDeviceRate;    // Output device sample rate, 0 without audio
 	char renderer[32];      // SDL render driver, e.g. "direct3d11"
+	int remoteControl;      // The sender takes ap_remote_command commands
 } ApStats;
 #pragma pack(pop)
 
 AP_API int __cdecl ap_debug_start(const char* commandLine, char* pathOut, int pathOutSize);
+AP_API void __cdecl ap_debug_write(const char* category, const char* text);
 AP_API int __cdecl ap_check_bonjour(unsigned long* error);
 AP_API int __cdecl ap_is_receiver_name_valid(const char* name);
 AP_API void __cdecl ap_get_monitor_size(HWND window, int* width, int* height);
@@ -99,6 +105,9 @@ AP_API int __cdecl ap_rotate(void);
 AP_API void __cdecl ap_reset_view(void);
 AP_API void __cdecl ap_restart_receiver(void);
 AP_API void __cdecl ap_disconnect(void);
+// Queues a DACP command for the sender: "playpause", "nextitem", "previtem",
+// "volumeup" or "volumedown". Sent on a worker thread; failures are logged.
+AP_API void __cdecl ap_remote_command(const char* command);
 AP_API void __cdecl ap_set_capture_privacy(int enabled);
 AP_API void __cdecl ap_get_stats(ApStats* stats);
 AP_API void __cdecl ap_pin_answer(int generation, int allow);

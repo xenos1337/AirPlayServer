@@ -82,14 +82,14 @@ void CAirServer::restart(const char* serverName, const char* password,
     }
 }
 
-void CAirServer::setAdvertising(bool enabled)
-{
-	fgServerSetAdvertising(m_pServer, enabled ? 1 : 0);
-}
-
 void CAirServer::disconnectSender()
 {
 	fgServerDisconnect(m_pServer);
+}
+
+bool CAirServer::sendRemoteCommand(const char* command)
+{
+	return m_pServer != NULL && fgServerRemoteCommand(m_pServer, command) != 0;
 }
 
 float CAirServer::setVideoScale(float fRatio)

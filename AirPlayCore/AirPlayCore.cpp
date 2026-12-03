@@ -21,6 +21,11 @@ AP_API int __cdecl ap_debug_start(const char* commandLine, char* pathOut, int pa
 	return 1;
 }
 
+AP_API void __cdecl ap_debug_write(const char* category, const char* text)
+{
+	DebugLogger::Write(category, "%s", text != NULL ? text : "");
+}
+
 AP_API int __cdecl ap_check_bonjour(unsigned long* error)
 {
 	if (error != NULL) {
@@ -142,6 +147,13 @@ AP_API void __cdecl ap_disconnect(void)
 {
 	if (g_player != NULL) {
 		g_player->requestDisconnect();
+	}
+}
+
+AP_API void __cdecl ap_remote_command(const char* command)
+{
+	if (g_player != NULL && command != NULL) {
+		g_player->requestRemoteCommand(command);
 	}
 }
 

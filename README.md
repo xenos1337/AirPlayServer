@@ -36,6 +36,7 @@ Only one AirPlayServer runs at a time. Starting it again brings the running wind
 ## Features
 
 - Screen mirroring and audio from iOS and macOS; unsupported standalone URL/HLS playback is not advertised
+- Audio-only AirPlay, such as music sent from Spotify or Apple Music, including Apple Lossless (ALAC) streams. The home screen shows the track, artist and cover art, with play/pause, previous/next and device volume buttons that control the sender
 - 30 and 60 FPS quality presets
 - GPU texture upload and YUV to RGB conversion
 - Frame pacing for smoother playback

@@ -7,11 +7,39 @@
 #include <string.h>
 #include <share.h>
 
-namespace { std::mutex g_mutex; FILE* g_file = NULL; bool g_enabled = false; std::string g_path; }
+namespace { std::mutex g_mutex; FILE* g_file = NULL; bool g_enabled = false; std::string g_path; LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = NULL; }
 namespace DebugLogger {
+// Logs an address as module+offset, which maps to a function with that
+// module's PDB.
+static void WriteAddress(const char* label, const void* address) {
+    HMODULE module = NULL;
+    char path[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        (LPCSTR)address, &module)) {
+        GetModuleFileNameA(module, path, MAX_PATH);
+    }
+    const char* name = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+    unsigned long long offset = module ? (unsigned long long)((const char*)address - (const char*)module)
+        : (unsigned long long)address;
+    Write("crash", "%s %s+0x%llX", label, name, offset);
+}
 static LONG WINAPI CrashFilter(EXCEPTION_POINTERS* p) {
-    Write("crash", "unhandled exception code=0x%08lX address=%p", p && p->ExceptionRecord ? p->ExceptionRecord->ExceptionCode : 0, p && p->ExceptionRecord ? p->ExceptionRecord->ExceptionAddress : NULL);
-    return EXCEPTION_CONTINUE_SEARCH;
+    const EXCEPTION_RECORD* record = p ? p->ExceptionRecord : NULL;
+    Write("crash", "unhandled exception code=0x%08lX", record ? record->ExceptionCode : 0);
+    if (record) {
+        WriteAddress("at", record->ExceptionAddress);
+        if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
+            Write("crash", "%s address %p", record->ExceptionInformation[0] ? "writing" : "reading",
+                (void*)record->ExceptionInformation[1]);
+        }
+    }
+    // The filter runs on the faulting thread, so its stack is still intact.
+    void* frames[48];
+    USHORT count = CaptureStackBackTrace(0, 48, frames, NULL);
+    for (USHORT i = 0; i < count; ++i) {
+        WriteAddress("frame", frames[i]);
+    }
+    return g_previousFilter != NULL ? g_previousFilter(p) : EXCEPTION_CONTINUE_SEARCH;
 }
 bool Start(const char* commandLine) {
     if (!commandLine || (!strstr(commandLine, "--debug") && !strstr(commandLine, "/debug"))) return false;
@@ -23,7 +51,7 @@ bool Start(const char* commandLine) {
     _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\airplay-%04u%02u%02u-%02u%02u%02u.log", folder, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
     g_file = _fsopen(path, "w", _SH_DENYNO);
     if (!g_file) return false; g_path = path; g_enabled = true;
-    SetUnhandledExceptionFilter(CrashFilter);
+    g_previousFilter = SetUnhandledExceptionFilter(CrashFilter);
     Write("startup", "debug logging enabled; command line: %s", commandLine); return true;
 }
 bool Enabled() { return g_enabled; }

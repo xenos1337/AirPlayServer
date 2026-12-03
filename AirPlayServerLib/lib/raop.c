@@ -32,6 +32,7 @@
 #include "logger.h"
 #include "compat.h"
 #include "raop_rtp_mirror.h"
+#include "utils.h"
 // #include <android/log.h>
 
 #define MAX_PASSWORD_LEN 64
@@ -58,6 +59,8 @@ struct raop_s {
 	int paired_client_key_count;
 	unsigned int display_width;
 	unsigned int display_height;
+	char name[256];
+	char deviceid[3 * MAX_HWADDR_LEN];
 
 	/* Only one sender may stream at a time. The owner is identified by its
 	 * address so the same sender can reconnect on a new control connection. */
@@ -85,6 +88,7 @@ struct raop_conn_s {
 	char nonce[MAX_NONCE_LEN + 1];
 	int authenticated;
 	int pin_access_granted;
+	int mirror_setup;
 
 };
 typedef struct raop_conn_s raop_conn_t;
@@ -773,8 +777,27 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 		logger_log(conn->raop->logger, LOGGER_WARNING,
 		           "Unhandled RAOP control request %s %s", method, url ? url : "");
 	}
+	if (!strcmp(method, "SETUP") || !strcmp(method, "RECORD") || !strcmp(method, "SET_PARAMETER")) {
+		char names[512] = "";
+		int count = http_request_get_header_count(request);
+		for (int i = 0; i < count; ++i) {
+			const char *name = http_request_get_header_name(request, i);
+			if (name != NULL && strlen(names) + strlen(name) + 2 < sizeof(names)) {
+				strcat(names, " ");
+				strcat(names, name);
+			}
+		}
+		logger_log(conn->raop->logger, LOGGER_DEBUG, "%s headers:%s", method, names);
+	}
 	if (handler != NULL) {
 		handler(conn, request, *response, &response_data, &response_datalen);
+		/* Senders that support remote control send these on audio session
+		 * requests; the first SETUP creates the session that keeps them. */
+		const char *dacp_id = http_request_get_header(request, "DACP-ID");
+		const char *active_remote = http_request_get_header(request, "Active-Remote");
+		if (dacp_id != NULL && active_remote != NULL && conn->raop_rtp != NULL) {
+			raop_rtp_remote_control_id(conn->raop_rtp, dacp_id, active_remote);
+		}
 		if (handler == &raop_handler_info) {
 			raop_apply_display_size(conn->raop, &response_data,
 				&response_datalen);
@@ -927,6 +950,22 @@ raop_disconnect_session(raop_t *raop)
 }
 
 int
+raop_get_session_address(raop_t *raop, unsigned char *address, int address_size)
+{
+	int length = 0;
+
+	assert(raop);
+
+	MUTEX_LOCK(raop->owner_mutex);
+	if (raop->owner_conn != NULL && raop->owner_remotelen <= address_size) {
+		length = raop->owner_remotelen;
+		memcpy(address, raop->owner_remote, (size_t)length);
+	}
+	MUTEX_UNLOCK(raop->owner_mutex);
+	return length;
+}
+
+int
 raop_is_running(raop_t *raop)
 {
 	assert(raop);
@@ -991,6 +1030,21 @@ raop_set_display_size(raop_t *raop, unsigned int width, unsigned int height)
 	assert(raop);
 	raop->display_width = width > 0 ? width : GLOBAL_DISPLAY_WIDTH;
 	raop->display_height = height > 0 ? height : GLOBAL_DISPLAY_HEIGHT;
+}
+
+void
+raop_set_identity(raop_t *raop, const char *name, const char *hwaddr, int hwaddrlen)
+{
+	assert(raop);
+	raop->name[0] = '\0';
+	raop->deviceid[0] = '\0';
+	if (name != NULL) {
+		strncpy(raop->name, name, sizeof(raop->name) - 1);
+		raop->name[sizeof(raop->name) - 1] = '\0';
+	}
+	if (hwaddr != NULL && utils_hwaddr_airplay(raop->deviceid, sizeof(raop->deviceid), hwaddr, hwaddrlen) < 0) {
+		raop->deviceid[0] = '\0';
+	}
 }
 
 void raop_log(raop_t* raop, int level, const char* fmt, ...)

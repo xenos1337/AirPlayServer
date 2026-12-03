@@ -75,6 +75,9 @@ RAOP_API void raop_set_log_level(raop_t *raop, int level);
 RAOP_API void raop_set_log_callback(raop_t *raop, raop_log_callback_t callback, void *cls);
 RAOP_API void raop_set_password(raop_t *raop, const char *password);
 RAOP_API void raop_set_display_size(raop_t *raop, unsigned int width, unsigned int height);
+/* The name and hardware address advertised through Bonjour. /info must report
+ * the same identity, or senders treat the receiver as another device. */
+RAOP_API void raop_set_identity(raop_t *raop, const char *name, const char *hwaddr, int hwaddrlen);
 RAOP_API void raop_log(raop_t* raop, int level, const char* fmt, ...);
 RAOP_API void raop_set_port(raop_t *raop, unsigned short port);
 RAOP_API unsigned short raop_get_port(raop_t *raop);
@@ -84,6 +87,9 @@ RAOP_API int raop_is_running(raop_t *raop);
 RAOP_API void raop_stop(raop_t *raop);
 /* Ends the active sender's session; the sender sees the receiver disconnect. */
 RAOP_API void raop_disconnect_session(raop_t *raop);
+/* Copies the active sender's address (4 bytes for IPv4, 16 for IPv6).
+ * Returns its length, or 0 without an active sender. */
+RAOP_API int raop_get_session_address(raop_t *raop, unsigned char *address, int address_size);
 
 RAOP_API void raop_destroy(raop_t *raop);
 

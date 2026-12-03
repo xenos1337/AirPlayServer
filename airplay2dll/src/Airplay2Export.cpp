@@ -46,18 +46,16 @@ void fgServerStop(void* handle)
 	}
 }
 
-void fgServerSetAdvertising(void* handle, int enabled)
-{
-	if (handle != NULL) {
-		((FgAirplayServer*)handle)->setAdvertising(enabled != 0);
-	}
-}
-
 void fgServerDisconnect(void* handle)
 {
 	if (handle != NULL) {
 		((FgAirplayServer*)handle)->disconnect();
 	}
+}
+
+int fgServerRemoteCommand(void* handle, const char* command)
+{
+	return handle != NULL && ((FgAirplayServer*)handle)->sendRemoteCommand(command) ? 1 : 0;
 }
 
 float fgServerScale(void* handle, float fRatio)

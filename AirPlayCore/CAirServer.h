@@ -18,8 +18,8 @@ public:
 	void restart(const char* serverName, const char* password,
 		unsigned int displayWidth, unsigned int displayHeight);
 	bool isRunning() const { return m_pServer != NULL; }
-	void setAdvertising(bool enabled);
 	void disconnectSender();
+	bool sendRemoteCommand(const char* command);
 	float setVideoScale(float fRatio);
 
 private:

@@ -27,6 +27,15 @@ raop_buffer_t *raop_buffer_init(logger_t *logger,
                                 const unsigned char *aesiv,
 								const unsigned char *ecdh_secret);
 
+/* Compression types ("ct") of an AirPlay audio stream. */
+#define RAOP_COMPRESSION_PCM     1
+#define RAOP_COMPRESSION_ALAC    2
+#define RAOP_COMPRESSION_AAC_LC  4
+#define RAOP_COMPRESSION_AAC_ELD 8
+
+/* Replaces the decoder; only call while no audio thread uses the buffer. */
+int raop_buffer_set_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame);
+
 int raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned short datalen, raop_callbacks_t *callbacks);
 const void *raop_buffer_dequeue(raop_buffer_t *raop_buffer, int *length, unsigned int* pts, int no_resend, 
     uint32_t* sample_rate, uint16_t* channels, uint16_t* bits_per_sample);

@@ -205,6 +205,14 @@
     <ClInclude Include="lib\playfair\omg_hax.h" />
     <ClInclude Include="lib\playfair\playfair.h" />
     <ClInclude Include="lib\plist.h" />
+    <ClInclude Include="lib\alac_decoder.h" />
+    <ClInclude Include="lib\alac\ALACAudioTypes.h" />
+    <ClInclude Include="lib\alac\ALACBitUtilities.h" />
+    <ClInclude Include="lib\alac\ALACDecoder.h" />
+    <ClInclude Include="lib\alac\EndianPortable.h" />
+    <ClInclude Include="lib\alac\aglib.h" />
+    <ClInclude Include="lib\alac\dplib.h" />
+    <ClInclude Include="lib\alac\matrixlib.h" />
     <ClInclude Include="lib\raop_buffer.h" />
     <ClInclude Include="lib\raop_handlers.h" />
     <ClInclude Include="lib\raop_rtp.h" />
@@ -260,6 +268,17 @@
     <ClCompile Include="lib\playfair\sap_hash.c" />
     <ClCompile Include="lib\plist.c" />
     <ClCompile Include="lib\raop.c" />
+    <ClCompile Include="lib\alac_decoder.cpp" />
+    <ClCompile Include="lib\alac\ALACBitUtilities.c" />
+    <ClCompile Include="lib\alac\ALACDecoder.cpp" />
+    <ClCompile Include="lib\alac\EndianPortable.c">
+      <PreprocessorDefinitions>TARGET_OS_WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ag_dec.c">
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="lib\alac\dp_dec.c" />
+    <ClCompile Include="lib\alac\matrix_dec.c" />
     <ClCompile Include="lib\raop_buffer.c" />
     <ClCompile Include="lib\raop_rtp.c" />
     <ClCompile Include="lib\raop_rtp_mirror.c" />

@@ -125,6 +125,33 @@ void CAirServerCallback::setVolume(float volume, const char* remoteName, const c
 	}
 }
 
+void CAirServerCallback::trackInfoChanged(const char* title, const char* artist, const char* album)
+{
+	DebugLogger::Write("audio", "track title=%s artist=%s album=%s", title, artist, album);
+	if (m_pPlayer)
+	{
+		m_pPlayer->trackInfoChanged(title, artist, album);
+	}
+}
+
+void CAirServerCallback::coverArtChanged(const unsigned char* data, int size)
+{
+	DebugLogger::Write("audio", "cover art %d bytes", size);
+	if (m_pPlayer)
+	{
+		m_pPlayer->coverArtChanged(data, size);
+	}
+}
+
+void CAirServerCallback::remoteControlChanged(bool available)
+{
+	DebugLogger::Write("audio", "remote control %s", available ? "available" : "unavailable");
+	if (m_pPlayer)
+	{
+		m_pPlayer->setRemoteControlAvailable(available);
+	}
+}
+
 bool CAirServerCallback::requestPinApproval(const char* remoteAddress, const char* pin)
 {
 	return m_pPlayer != NULL && m_pPlayer->requestPinApproval(remoteAddress, pin);

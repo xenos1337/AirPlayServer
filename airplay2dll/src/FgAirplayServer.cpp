@@ -134,11 +134,7 @@ FgAirplayServer::FgAirplayServer()
 	, m_pRaop(NULL)
 	, m_fScaleRatio(1.0f)
 	, m_compressedOnly(false)
-	, m_raopPort(0)
-	, m_airplayPort(0)
-	, m_hwaddr()
-	, m_pinRequired(false)
-	, m_advertising(false)
+	, m_dacpPort(0)
 {
 	memset(&m_stAirplayCB, 0, sizeof(airplay_callbacks_t));
 	memset(&m_stRaopCB, 0, sizeof(raop_callbacks_t));
@@ -159,6 +155,7 @@ FgAirplayServer::FgAirplayServer()
 	m_stRaopCB.audio_set_volume = audio_set_volume;
 	m_stRaopCB.audio_set_metadata = audio_set_metadata;
 	m_stRaopCB.audio_set_coverart = audio_set_coverart;
+	m_stRaopCB.audio_remote_control_id = audio_remote_control_id;
 	m_stRaopCB.audio_process = audio_process;
 	m_stRaopCB.audio_flush = audio_flush;
 	m_stRaopCB.pairing_request = pairing_request;
@@ -169,6 +166,7 @@ FgAirplayServer::FgAirplayServer()
 	m_stRaopCB.video_set_sender_paused = video_set_sender_paused;
 
 	m_mutexMap = CreateMutex(NULL, FALSE, NULL);
+	m_mutexRemote = CreateMutex(NULL, FALSE, NULL);
 }
 
 FgAirplayServer::~FgAirplayServer()
@@ -178,6 +176,7 @@ FgAirplayServer::~FgAirplayServer()
 	clearChannels();
 
 	CloseHandle(m_mutexMap);
+	CloseHandle(m_mutexRemote);
 }
 
 int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN], 
@@ -232,6 +231,7 @@ int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN],
 		raop_set_log_callback(m_pRaop, &log_callback, this);
 		raop_set_password(m_pRaop, authPassword);
 		raop_set_display_size(m_pRaop, displayWidth, displayHeight);
+		raop_set_identity(m_pRaop, serverName, hwaddr, sizeof(hwaddr));
 		ret = raop_start(m_pRaop, &raop_port);
 		if (ret != 1) {
 			ret = -1;
@@ -247,12 +247,11 @@ int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN],
 				ret = -1;
 				break;
 			}
-			m_serviceName = serverName;
-			m_raopPort = raop_port;
-			m_airplayPort = airplay_port;
-			memcpy(m_hwaddr, hwaddr, sizeof(m_hwaddr));
-			m_pinRequired = authPassword != NULL;
-			ret = registerServices();
+			ret = dnssd_register_raop(m_pDnsSd, serverName, raop_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0);
+			if (ret < 0) {
+				break;
+			}
+			ret = dnssd_register_airplay(m_pDnsSd, serverName, airplay_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0);
 			if (ret < 0) {
 				break;
 			}
@@ -272,37 +271,113 @@ int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN],
 	return ret;
 }
 
-int FgAirplayServer::registerServices()
-{
-	int ret = dnssd_register_raop(m_pDnsSd, m_serviceName.c_str(), m_raopPort,
-		m_hwaddr, sizeof(m_hwaddr), m_pinRequired ? 1 : 0);
-	if (ret >= 0) {
-		ret = dnssd_register_airplay(m_pDnsSd, m_serviceName.c_str(), m_airplayPort,
-			m_hwaddr, sizeof(m_hwaddr), m_pinRequired ? 1 : 0);
-	}
-	m_advertising = ret >= 0;
-	return ret;
-}
-
-void FgAirplayServer::setAdvertising(bool enabled)
-{
-	if (m_pDnsSd == NULL || m_advertising == enabled) {
-		return;
-	}
-	if (enabled) {
-		registerServices();
-	} else {
-		dnssd_unregister_airplay(m_pDnsSd);
-		dnssd_unregister_raop(m_pDnsSd);
-		m_advertising = false;
-	}
-}
-
 void FgAirplayServer::disconnect()
 {
 	if (m_pRaop != NULL) {
 		raop_disconnect_session(m_pRaop);
 	}
+}
+
+// Sends one DACP request and waits for the reply. Senders answer 204 No
+// Content when they accept a command.
+static bool sendDacpRequest(const unsigned char* address, int addressLength, unsigned short port,
+	const std::string& activeRemote, const char* command)
+{
+	sockaddr_storage target = {};
+	int targetLength;
+	if (addressLength == 4) {
+		sockaddr_in* in4 = (sockaddr_in*)&target;
+		in4->sin_family = AF_INET;
+		in4->sin_port = htons(port);
+		memcpy(&in4->sin_addr, address, 4);
+		targetLength = sizeof(sockaddr_in);
+	} else if (addressLength == 16) {
+		sockaddr_in6* in6 = (sockaddr_in6*)&target;
+		in6->sin6_family = AF_INET6;
+		in6->sin6_port = htons(port);
+		memcpy(&in6->sin6_addr, address, 16);
+		targetLength = sizeof(sockaddr_in6);
+	} else {
+		return false;
+	}
+
+	SOCKET sock = socket(target.ss_family, SOCK_STREAM, IPPROTO_TCP);
+	if (sock == INVALID_SOCKET) {
+		return false;
+	}
+	bool ok = false;
+	u_long nonBlocking = 1;
+	ioctlsocket(sock, FIONBIO, &nonBlocking);
+	connect(sock, (sockaddr*)&target, targetLength);
+	fd_set writable;
+	FD_ZERO(&writable);
+	FD_SET(sock, &writable);
+	timeval timeout = { 2, 0 };
+	if (select(0, NULL, &writable, NULL, &timeout) == 1) {
+		u_long blocking = 0;
+		ioctlsocket(sock, FIONBIO, &blocking);
+		DWORD receiveTimeout = 2000;
+		setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&receiveTimeout, sizeof(receiveTimeout));
+		std::string request = std::string("GET /ctrl-int/1/") + command + " HTTP/1.1\r\n"
+			"Host: starlight.local\r\n"
+			"Active-Remote: " + activeRemote + "\r\n\r\n";
+		char reply[64] = {};
+		if (send(sock, request.c_str(), (int)request.size(), 0) == (int)request.size() &&
+			recv(sock, reply, sizeof(reply) - 1, 0) > 12) {
+			// "HTTP/1.1 204 No Content"
+			ok = reply[9] == '2';
+		}
+	}
+	closesocket(sock);
+	return ok;
+}
+
+bool FgAirplayServer::sendRemoteCommand(const char* command)
+{
+	// Only plain DACP command names go into the request line.
+	if (m_pRaop == NULL || command == NULL || *command == '\0') {
+		return false;
+	}
+	for (const char* c = command; *c != '\0'; ++c) {
+		if (*c < 'a' || *c > 'z') {
+			return false;
+		}
+	}
+
+	std::string dacpId, activeRemote;
+	unsigned short port;
+	{
+		CAutoLock oLock(m_mutexRemote, "sendRemoteCommand");
+		dacpId = m_dacpId;
+		activeRemote = m_activeRemote;
+		port = m_dacpPort;
+	}
+	unsigned char address[16];
+	int addressLength = raop_get_session_address(m_pRaop, address, sizeof(address));
+	if (dacpId.empty() || addressLength == 0) {
+		return false;
+	}
+
+	// The port is looked up once per sender; a failed request looks it up
+	// again in case the sender restarted its remote control service.
+	for (int attempt = 0; attempt < 2; ++attempt) {
+		if (port == 0) {
+			if (m_pDnsSd == NULL || dnssd_resolve_dacp(m_pDnsSd, dacpId.c_str(), &port, 2000) != 0) {
+				raop_log_info(m_pRaop, "Remote control: sender %s not found", dacpId.c_str());
+				return false;
+			}
+			CAutoLock oLock(m_mutexRemote, "sendRemoteCommand");
+			if (m_dacpId == dacpId) {
+				m_dacpPort = port;
+			}
+		}
+		if (sendDacpRequest(address, addressLength, port, activeRemote, command)) {
+			return true;
+		}
+		port = 0;
+	}
+	raop_log_info(m_pRaop, "Remote control: command %s failed", command);
+	return false;
 }
 
 void FgAirplayServer::stop()
@@ -405,9 +480,16 @@ void FgAirplayServer::disconnected(void* cls, const char* remoteName, const char
 	{
 		return;
 	}
+	{
+		CAutoLock oLock(pServer->m_mutexRemote, "disconnected");
+		pServer->m_dacpId.clear();
+		pServer->m_activeRemote.clear();
+		pServer->m_dacpPort = 0;
+	}
 	// Safely call the callback
 	if (pServer->m_pCallback != NULL)
 	{
+		pServer->m_pCallback->remoteControlChanged(false);
 		pServer->m_pCallback->disconnected(remoteName, remoteDeviceId);
 	}
 	if (pServer->m_compressedOnly)
@@ -484,12 +566,74 @@ void FgAirplayServer::audio_set_volume(void* cls, void* session, float volume, c
 	}
 }
 
+// DMAP is a list of items: a 4-character tag, a big-endian 32-bit length,
+// then the value. Track details come inside an "mlit" container.
+static void readDmapTrack(const unsigned char* data, int size,
+	std::string& title, std::string& artist, std::string& album)
+{
+	while (size >= 8) {
+		const unsigned int length = ((unsigned int)data[4] << 24) | ((unsigned int)data[5] << 16) |
+			((unsigned int)data[6] << 8) | (unsigned int)data[7];
+		if (length > (unsigned int)(size - 8)) {
+			return;
+		}
+		const char* value = (const char*)data + 8;
+		if (memcmp(data, "mlit", 4) == 0) {
+			readDmapTrack(data + 8, (int)length, title, artist, album);
+		} else if (memcmp(data, "minm", 4) == 0) {
+			title.assign(value, length);
+		} else if (memcmp(data, "asar", 4) == 0) {
+			artist.assign(value, length);
+		} else if (memcmp(data, "asal", 4) == 0) {
+			album.assign(value, length);
+		}
+		data += 8 + length;
+		size -= 8 + (int)length;
+	}
+}
+
 void FgAirplayServer::audio_set_metadata(void* cls, void* session, const void* buffer, int buflen, const char* remoteName, const char* remoteDeviceId)
 {
+	FgAirplayServer* pServer = (FgAirplayServer*)cls;
+	if (pServer == NULL || pServer->m_pCallback == NULL || buffer == NULL || buflen <= 0) {
+		return;
+	}
+	std::string title, artist, album;
+	readDmapTrack((const unsigned char*)buffer, buflen, title, artist, album);
+	if (!title.empty() || !artist.empty() || !album.empty()) {
+		pServer->m_pCallback->trackInfoChanged(title.c_str(), artist.c_str(), album.c_str());
+	}
+}
+
+void FgAirplayServer::audio_remote_control_id(void* cls, const char* dacpId, const char* activeRemote,
+	const char* remoteName, const char* remoteDeviceId)
+{
+	FgAirplayServer* pServer = (FgAirplayServer*)cls;
+	if (pServer == NULL || dacpId == NULL || activeRemote == NULL) {
+		return;
+	}
+	bool changed;
+	{
+		CAutoLock oLock(pServer->m_mutexRemote, "audio_remote_control_id");
+		changed = pServer->m_dacpId != dacpId || pServer->m_activeRemote != activeRemote;
+		if (changed) {
+			pServer->m_dacpId = dacpId;
+			pServer->m_activeRemote = activeRemote;
+			pServer->m_dacpPort = 0;
+		}
+	}
+	if (changed && pServer->m_pCallback != NULL) {
+		pServer->m_pCallback->remoteControlChanged(true);
+	}
 }
 
 void FgAirplayServer::audio_set_coverart(void* cls, void* session, const void* buffer, int buflen, const char* remoteName, const char* remoteDeviceId)
 {
+	FgAirplayServer* pServer = (FgAirplayServer*)cls;
+	if (pServer == NULL || pServer->m_pCallback == NULL || buffer == NULL || buflen <= 0) {
+		return;
+	}
+	pServer->m_pCallback->coverArtChanged((const unsigned char*)buffer, buflen);
 }
 
 // void FgAirplayServer::audio_process_ap(void* cls, void* session, const void* buffer, int buflen)

@@ -70,6 +70,10 @@ struct raop_rtp_s {
     /* These variables only edited mutex locked */
     int running;
     int joined;
+    /* Audio-only sessions report connected/disconnected themselves; with
+     * mirroring the mirror stream does. */
+    int audio_only;
+    int announced;
 
     float volume;
     int volume_changed;
@@ -604,6 +608,33 @@ raop_rtp_start_audio(raop_rtp_t *raop_rtp, int use_udp, unsigned short control_r
 
     THREAD_CREATE(raop_rtp->thread, raop_rtp_thread_udp, raop_rtp);
     THREAD_CREATE(raop_rtp->thread_time, raop_rtp_thread_time, raop_rtp);
+    raop_rtp->announced = raop_rtp->audio_only;
+    MUTEX_UNLOCK(raop_rtp->run_mutex);
+
+    if (raop_rtp->announced && raop_rtp->callbacks.connected != NULL) {
+        raop_rtp->callbacks.connected(raop_rtp->callbacks.cls, raop_rtp->remoteName, raop_rtp->remoteDeviceId);
+    }
+}
+
+void
+raop_rtp_set_audio_only(raop_rtp_t *raop_rtp, int audio_only)
+{
+    assert(raop_rtp);
+
+    MUTEX_LOCK(raop_rtp->run_mutex);
+    raop_rtp->audio_only = audio_only;
+    MUTEX_UNLOCK(raop_rtp->run_mutex);
+}
+
+void
+raop_rtp_set_audio_format(raop_rtp_t *raop_rtp, int compression, int samples_per_frame)
+{
+    assert(raop_rtp);
+
+    MUTEX_LOCK(raop_rtp->run_mutex);
+    if (!raop_rtp->running && raop_rtp->joined) {
+        raop_buffer_set_format(raop_rtp->buffer, compression, samples_per_frame);
+    }
     MUTEX_UNLOCK(raop_rtp->run_mutex);
 }
 
@@ -676,8 +707,10 @@ raop_rtp_remote_control_id(raop_rtp_t *raop_rtp, const char *dacp_id, const char
         return;
     }
 
-    /* Set dacp stuff in thread instead */
+    /* Set dacp stuff in thread instead; replaces values it has not used yet. */
     MUTEX_LOCK(raop_rtp->run_mutex);
+    free(raop_rtp->dacp_id);
+    free(raop_rtp->active_remote_header);
     raop_rtp->dacp_id = strdup(dacp_id);
     raop_rtp->active_remote_header = strdup(active_remote_header);
     MUTEX_UNLOCK(raop_rtp->run_mutex);
@@ -756,5 +789,11 @@ raop_rtp_stop(raop_rtp_t *raop_rtp)
     /* Mark thread as joined */
     MUTEX_LOCK(raop_rtp->run_mutex);
     raop_rtp->joined = 1;
+    int announced = raop_rtp->announced;
+    raop_rtp->announced = 0;
     MUTEX_UNLOCK(raop_rtp->run_mutex);
+
+    if (announced && raop_rtp->callbacks.disconnected != NULL) {
+        raop_rtp->callbacks.disconnected(raop_rtp->callbacks.cls, raop_rtp->remoteName, raop_rtp->remoteDeviceId);
+    }
 }

@@ -52,7 +52,7 @@ Pushing a `vX.Y.Z` tag makes CI build with `/p:Version=X.Y.Z`, package `AirPlayS
 
 | Project | Type | Language | Purpose |
 |---------|------|----------|---------|
-| **AirPlayLib** | Static lib | C | AirPlay 2 protocol: RAOP, pairing, crypto, FFmpeg AAC-ELD decoding |
+| **AirPlayLib** | Static lib | C | AirPlay 2 protocol: RAOP, pairing, crypto, audio decoding (AAC via FFmpeg, ALAC via Apple's decoder in `lib/alac`, chosen by the SETUP `ct`) |
 | **airplay2dll** | DLL | C++ | Wraps AirPlayLib + FFmpeg H.264 decoding, exports `fgServerStart*/Stop/Scale` |
 | **AirPlayCore** | DLL | C++ | Receiver, SDL2 video renderer, audio output; flat C API in `AirPlayCore.h` |
 | **AirPlayServer** | WinExe | C# / WPF (.NET 10) | All UI: windows, settings, PIN prompt, tray, fullscreen, picture in picture |
@@ -145,3 +145,5 @@ All pre-built in `external/`:
 - **SDL2 2.30** — video rendering and audio output
 - **FFmpeg 8.1.2** — minimal LGPL build with only AAC and H.264 decoders
 - **libplist** — Apple property lists (requires MSYS2 runtime)
+
+Vendored source: Apple ALAC decoder (Apache-2.0) in `AirPlayServerLib/lib/alac`, unmodified.
