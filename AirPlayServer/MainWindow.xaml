@@ -167,7 +167,77 @@
                 <TextBlock x:Name="HomeTitle" Style="{DynamicResource TitleTextBlockStyle}"
                            HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,16,0,0"/>
                 <TextBlock x:Name="HomeDetail" Style="{StaticResource Description}" FontSize="14"
-                           HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0"/>
+                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                <Border x:Name="AudioCard" Style="{StaticResource Card}" Margin="0,24,0,0" Visibility="Collapsed">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,16">
+                            <Border DockPanel.Dock="Left" Width="88" Height="88" CornerRadius="6" ClipToBounds="True"
+                                    Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                <Grid>
+                                    <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE8D6;" FontSize="32"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                                    <Image x:Name="CoverImage" Stretch="UniformToFill"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Grid>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center" Margin="16,0,0,0">
+                                <TextBlock x:Name="TrackTitleText" FontWeight="SemiBold" FontSize="16"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="TrackDetailText" Style="{StaticResource Description}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <StackPanel x:Name="RemoteControls" Visibility="Collapsed" Margin="0,0,0,16">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button Tag="previtem" Click="RemoteCommand_Click" Padding="12,8" ToolTip="Previous track">
+                                    <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE892;" FontSize="16"/>
+                                </Button>
+                                <Button Tag="playpause" Click="RemoteCommand_Click" Padding="16,8" Margin="8,0"
+                                        Style="{DynamicResource AccentButtonStyle}" ToolTip="Play or pause">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE768;" FontSize="16"/>
+                                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE769;" FontSize="16" Margin="2,0,0,0"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Tag="nextitem" Click="RemoteCommand_Click" Padding="12,8" ToolTip="Next track">
+                                    <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE893;" FontSize="16"/>
+                                </Button>
+                            </StackPanel>
+                            <DockPanel Margin="0,16,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Tag="volumedown" Click="RemoteCommand_Click" Padding="10,6" ToolTip="Turn the device down">
+                                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE738;"/>
+                                    </Button>
+                                    <Button Tag="volumeup" Click="RemoteCommand_Click" Padding="10,6" Margin="4,0,0,0"
+                                            ToolTip="Turn the device up">
+                                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE710;"/>
+                                    </Button>
+                                </StackPanel>
+                                <TextBlock x:Name="SenderVolumeText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </StackPanel>
+                        <DockPanel>
+                            <TextBlock x:Name="AudioVolumeText" DockPanel.Dock="Right" Style="{StaticResource Description}"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Text="Volume on this PC"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,8,0,0">
+                            <TextBlock DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" Text="&#xE767;"
+                                       VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <Slider x:Name="AudioVolumeSlider" Minimum="0" Maximum="100" IsSnapToTickEnabled="True"
+                                    TickFrequency="1" ValueChanged="Volume_ValueChanged" VerticalAlignment="Center"
+                                    ToolTip="Playback volume on this PC"/>
+                        </DockPanel>
+                        <Button HorizontalAlignment="Right" Margin="0,12,0,0" Click="Disconnect_Click"
+                                ToolTip="End the session on the sender">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE711;" VerticalAlignment="Center"/>
+                                <TextBlock Text="Disconnect" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
                 <Border Style="{StaticResource Card}" Margin="0,24,0,0">
                     <DockPanel>
                         <Button x:Name="SettingsButton" DockPanel.Dock="Right" VerticalAlignment="Center"

@@ -24,6 +24,7 @@
 
 #include "raop_buffer.h"
 #include "raop_rtp.h"
+#include "alac_decoder.h"
 
 #include <stdint.h>
 #include <sha512.h>
@@ -76,7 +77,11 @@ struct raop_buffer_s {
 	unsigned char aeskey[RAOP_AESKEY_LEN];
 	unsigned char aesiv[RAOP_AESIV_LEN];
 
+	/* Compression type from the audio SETUP; exactly one decoder exists for
+	 * the compressed types, none for PCM. */
+	int compression;
 	raop_aac_decoder_t *decoder;
+	alac_decoder_t *alac;
 
 	/* First and last seqnum */
 	int is_empty;
@@ -118,11 +123,15 @@ destroy_ffmpeg_aac_decoder(raop_aac_decoder_t *decoder)
 }
 
 static raop_aac_decoder_t *
-create_ffmpeg_aac_decoder(logger_t *logger)
+create_ffmpeg_aac_decoder(logger_t *logger, int compression)
 {
-	/* AAC-ELD, 44.1 kHz, stereo. This is the AudioSpecificConfig used by
-	 * AirPlay mirroring audio packets. */
+	/* AudioSpecificConfig for 44.1 kHz stereo: AAC-ELD is what mirroring
+	 * sends, AAC-LC what some apps send to an audio-only session. */
 	static const unsigned char eld_config[] = {0xF8, 0xE8, 0x50, 0x00};
+	static const unsigned char lc_config[] = {0x12, 0x10};
+	const int eld = compression == RAOP_COMPRESSION_AAC_ELD;
+	const unsigned char *config = eld ? eld_config : lc_config;
+	const int config_size = eld ? (int)sizeof(eld_config) : (int)sizeof(lc_config);
 	const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_AAC);
 	raop_aac_decoder_t *decoder;
 	int ret;
@@ -146,15 +155,15 @@ create_ffmpeg_aac_decoder(logger_t *logger)
 		return NULL;
 	}
 
-	decoder->context->extradata = av_mallocz(sizeof(eld_config) + AV_INPUT_BUFFER_PADDING_SIZE);
+	decoder->context->extradata = av_mallocz(config_size + AV_INPUT_BUFFER_PADDING_SIZE);
 	if (!decoder->context->extradata) {
 		logger_log(logger, LOGGER_ERR,
 			"FFmpeg AAC decoder initialization failed: extradata allocation error");
 		destroy_ffmpeg_aac_decoder(decoder);
 		return NULL;
 	}
-	memcpy(decoder->context->extradata, eld_config, sizeof(eld_config));
-	decoder->context->extradata_size = sizeof(eld_config);
+	memcpy(decoder->context->extradata, config, config_size);
+	decoder->context->extradata_size = config_size;
 	/* FFmpeg 8 validates the first decoded AVFrame before the AAC decoder
 	 * promotes the rate parsed from this ASC onto AVCodecContext. Seed the
 	 * same fixed AirPlay format here so that otherwise-valid ELD frames are
@@ -172,7 +181,8 @@ create_ffmpeg_aac_decoder(logger_t *logger)
 	}
 
 	logger_log(logger, LOGGER_DEBUG,
-		"FFmpeg AAC-ELD decoder ready: channels=%d sample_rate=%d frame_size=%d",
+		"FFmpeg %s decoder ready: channels=%d sample_rate=%d frame_size=%d",
+		eld ? "AAC-ELD" : "AAC-LC",
 		decoder->context->ch_layout.nb_channels, decoder->context->sample_rate,
 		decoder->context->frame_size);
 	return decoder;
@@ -298,6 +308,108 @@ decode_ffmpeg_aac(raop_aac_decoder_t *decoder, logger_t *logger,
 	return 1;
 }
 
+static void
+destroy_decoders(raop_buffer_t *raop_buffer)
+{
+	destroy_ffmpeg_aac_decoder(raop_buffer->decoder);
+	raop_buffer->decoder = NULL;
+	alac_decoder_destroy(raop_buffer->alac);
+	raop_buffer->alac = NULL;
+}
+
+static int
+create_decoder(raop_buffer_t *raop_buffer, int compression, int samples_per_frame)
+{
+	switch (compression) {
+	case RAOP_COMPRESSION_PCM:
+		break;
+	case RAOP_COMPRESSION_ALAC:
+		if (samples_per_frame <= 0 || samples_per_frame > RAOP_AUDIO_MAX_SAMPLES_PER_FRAME) {
+			samples_per_frame = 352;
+		}
+		raop_buffer->alac = alac_decoder_create(samples_per_frame, 44100, RAOP_AUDIO_MAX_CHANNELS);
+		if (!raop_buffer->alac) {
+			logger_log(raop_buffer->logger, LOGGER_ERR, "ALAC decoder initialization failed");
+			return -1;
+		}
+		logger_log(raop_buffer->logger, LOGGER_DEBUG,
+			"ALAC decoder ready: channels=2 sample_rate=44100 frame_size=%d", samples_per_frame);
+		break;
+	case RAOP_COMPRESSION_AAC_LC:
+	case RAOP_COMPRESSION_AAC_ELD:
+		raop_buffer->decoder = create_ffmpeg_aac_decoder(raop_buffer->logger, compression);
+		if (!raop_buffer->decoder) {
+			return -1;
+		}
+		break;
+	default:
+		logger_log(raop_buffer->logger, LOGGER_ERR, "Unsupported audio compression type %d", compression);
+		return -1;
+	}
+	raop_buffer->compression = compression;
+	return 0;
+}
+
+/* Decodes one decrypted packet to interleaved S16 PCM. Returns 1 with PCM,
+ * 0 when the decoder needs more input, -1 on error. */
+static int
+decode_packet(raop_buffer_t *raop_buffer, const unsigned char *packet, int packet_size,
+	raop_buffer_entry_t *entry)
+{
+	const int max_samples = entry->audio_buffer_size / (RAOP_AUDIO_MAX_CHANNELS * (int)sizeof(short));
+	short *output = entry->audio_buffer;
+	int samples;
+	int i;
+
+	switch (raop_buffer->compression) {
+	case RAOP_COMPRESSION_PCM:
+		/* Big-endian signed 16-bit stereo. */
+		samples = packet_size / (RAOP_AUDIO_MAX_CHANNELS * (int)sizeof(short));
+		if (samples <= 0 || samples > max_samples) {
+			return -1;
+		}
+		for (i = 0; i < samples * RAOP_AUDIO_MAX_CHANNELS; i++) {
+			output[i] = (short)((packet[2 * i] << 8) | packet[2 * i + 1]);
+		}
+		break;
+	case RAOP_COMPRESSION_ALAC:
+		samples = alac_decoder_decode(raop_buffer->alac, packet, packet_size, output, max_samples);
+		if (samples < 0) {
+			logger_log(raop_buffer->logger, LOGGER_ERR, "ALAC decode error (packet size %d)", packet_size);
+			return -1;
+		}
+		if (samples == 0) {
+			return 0;
+		}
+		break;
+	default:
+		return decode_ffmpeg_aac(raop_buffer->decoder, raop_buffer->logger,
+			packet, packet_size, entry->audio_buffer, entry->audio_buffer_size,
+			&entry->audio_buffer_len, &entry->sample_rate, &entry->channels,
+			&entry->bits_per_sample);
+	}
+
+	entry->audio_buffer_len = samples * RAOP_AUDIO_MAX_CHANNELS * (int)sizeof(short);
+	entry->sample_rate = 44100;
+	entry->channels = RAOP_AUDIO_MAX_CHANNELS;
+	entry->bits_per_sample = 16;
+	return 1;
+}
+
+int
+raop_buffer_set_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame)
+{
+	assert(raop_buffer);
+	if (compression == raop_buffer->compression) {
+		return 0;
+	}
+	logger_log(raop_buffer->logger, LOGGER_INFO,
+		"Audio format: compression type %d, %d samples per frame", compression, samples_per_frame);
+	destroy_decoders(raop_buffer);
+	raop_buffer->compression = 0;
+	return create_decoder(raop_buffer, compression, samples_per_frame);
+}
+
 void
 raop_buffer_init_key_iv(raop_buffer_t *raop_buffer,
                      const unsigned char *aeskey,
@@ -343,15 +455,15 @@ raop_buffer_init(logger_t *logger,
 	/* Allocate bounded interleaved signed 16-bit PCM output buffers. */
 	audio_buffer_size = RAOP_AUDIO_MAX_SAMPLES_PER_FRAME
 		* RAOP_AUDIO_MAX_CHANNELS * sizeof(short);
-	raop_buffer->decoder = create_ffmpeg_aac_decoder(logger);
-	if (!raop_buffer->decoder) {
+	/* Mirroring audio is AAC-ELD; an audio SETUP may switch the format. */
+	if (create_decoder(raop_buffer, RAOP_COMPRESSION_AAC_ELD, 0) < 0) {
         free(raop_buffer);
         return NULL;
     }
 	raop_buffer->buffer_size = audio_buffer_size * RAOP_BUFFER_LENGTH;
 	raop_buffer->buffer = malloc(raop_buffer->buffer_size);
 	if (!raop_buffer->buffer) {
-		destroy_ffmpeg_aac_decoder(raop_buffer->decoder);
+		destroy_decoders(raop_buffer);
 		free(raop_buffer);
 		return NULL;
 	}
@@ -372,7 +484,7 @@ void
 raop_buffer_destroy(raop_buffer_t *raop_buffer)
 {
 	if (raop_buffer) {
-		destroy_ffmpeg_aac_decoder(raop_buffer->decoder);
+		destroy_decoders(raop_buffer);
 		free(raop_buffer->buffer);
 		free(raop_buffer);
 	}
@@ -512,14 +624,10 @@ raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned shor
         fwrite(packetbuf, payloadsize, 1, file_aac);
     }
 #endif
-	/* Decode one decrypted raw AAC-ELD access unit to interleaved S16 PCM. */
-	int ret = decode_ffmpeg_aac(raop_buffer->decoder, raop_buffer->logger,
-		packetbuf, payloadsize, entry->audio_buffer, entry->audio_buffer_size,
-		&entry->audio_buffer_len, &entry->sample_rate, &entry->channels,
-		&entry->bits_per_sample);
+	int ret = decode_packet(raop_buffer, packetbuf, payloadsize, entry);
 	if (ret <= 0) {
 		/* Preserve RTP sequence progression, but never expose stale or
-		 * uninitialized PCM after an AAC decode failure or delay. */
+		 * uninitialized PCM after a decode failure or delay. */
 		entry->available = 0;
 	}
 #ifdef DUMP_AUDIO

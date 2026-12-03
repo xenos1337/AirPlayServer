@@ -34,6 +34,12 @@ raop_rtp_t *raop_rtp_init(logger_t *logger, raop_callbacks_t *callbacks, const u
 void raop_rtp_start_audio(raop_rtp_t *raop_rtp, int use_udp, unsigned short control_rport, unsigned short timing_rport,
                      unsigned short *control_lport, unsigned short *timing_lport, unsigned short *data_lport);
 
+/* Selects the audio decoder from the SETUP stream's compression type. Takes
+ * effect only before raop_rtp_start_audio. */
+/* Marks a session without a mirror stream; it then reports connected when
+ * audio starts and disconnected when it stops. */
+void raop_rtp_set_audio_only(raop_rtp_t *raop_rtp, int audio_only);
+void raop_rtp_set_audio_format(raop_rtp_t *raop_rtp, int compression, int samples_per_frame);
 void raop_rtp_set_volume(raop_rtp_t *raop_rtp, float volume);
 void raop_rtp_set_metadata(raop_rtp_t *raop_rtp, const char *data, int datalen);
 void raop_rtp_set_coverart(raop_rtp_t *raop_rtp, const char *data, int datalen);

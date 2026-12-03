@@ -44,6 +44,9 @@ public partial class App : Application
         byte* logPath = stackalloc byte[260];
         if (Native.DebugStart(commandLine, logPath, 260) != 0)
         {
+            // Unhandled .NET exceptions go into the same log as native crashes.
+            DispatcherUnhandledException += (_, args) => Native.DebugWrite("crash", args.Exception.ToString());
+            AppDomain.CurrentDomain.UnhandledException += (_, args) => Native.DebugWrite("crash", args.ExceptionObject.ToString() ?? "");
             MessageBox.Show("Debug logging is enabled.\n\nLog file:\n" + Marshal.PtrToStringAnsi((nint)logPath),
                 "AirPlayServer - Debug Logging", MessageBoxButton.OK, MessageBoxImage.Information);
         }

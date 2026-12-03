@@ -41,6 +41,13 @@ public:
 	virtual bool requestPinApproval(const char* remoteAddress, const char* pin) = 0;
 
 	virtual void log(int level, const char* msg) = 0;
+
+	// Now-playing details the sender pushes during audio playback. Strings are
+	// UTF-8 and may be empty; the image is JPEG or PNG.
+	virtual void trackInfoChanged(const char* title, const char* artist, const char* album) {}
+	virtual void coverArtChanged(const unsigned char* data, int size) {}
+	// Whether the sender can take remote control commands (fgServerRemoteCommand).
+	virtual void remoteControlChanged(bool available) {}
 };
 
 AIRPLAYSERVER_API void* fgServerStart(const char serverName[AIRPLAY_NAME_LEN], 
@@ -54,9 +61,11 @@ AIRPLAYSERVER_API void* fgServerStartHeadless(const char serverName[AIRPLAY_NAME
 	unsigned int raopPort, unsigned int airplayPort,
 	IAirServerCallback* callback);
 AIRPLAYSERVER_API void fgServerStop(void* handle);
-// Withdraws (0) or restores (1) the Bonjour advertisement of a running server.
-AIRPLAYSERVER_API void fgServerSetAdvertising(void* handle, int enabled);
 // Ends the active sender's session; the sender sees the receiver disconnect.
 AIRPLAYSERVER_API void fgServerDisconnect(void* handle);
+// Sends a DACP command such as "playpause", "nextitem", "previtem",
+// "volumeup" or "volumedown" to the sender. Blocks for up to a few seconds.
+// Returns 1 if the sender accepted it.
+AIRPLAYSERVER_API int fgServerRemoteCommand(void* handle, const char* command);
 
 AIRPLAYSERVER_API float fgServerScale(void* handle, float fRatio);

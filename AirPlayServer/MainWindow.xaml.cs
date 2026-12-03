@@ -1,6 +1,8 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
@@ -46,6 +49,10 @@ public partial class MainWindow : Window
 
     private bool connected;
     private string connectedName = "";
+    private string trackTitle = "";
+    private string trackArtist = "";
+    private string trackAlbum = "";
+    private DateTime coverArtTime;
     private bool disconnectNotice;
     private int serverState = Native.ServerStarting;
     private DateTime serverStartingSince = DateTime.UtcNow;
@@ -110,6 +117,7 @@ public partial class MainWindow : Window
         CropCheck.IsChecked = settings.ScreenCastCropToVideo;
         QualityCombo.SelectedIndex = settings.QualityPreset;
         VolumeSlider.Value = settings.LocalVolume;
+        AudioVolumeSlider.Value = settings.LocalVolume;
         updatingControls = false;
 
         UpdateView();
@@ -243,6 +251,8 @@ public partial class MainWindow : Window
             // AirPlayCore resets the view on every connection change.
             rotation = 0;
             videoReady = false;
+            coverArtTime = default;
+            SetTrack("", "", "");
         }
         if (changed && connected)
         {
@@ -255,6 +265,7 @@ public partial class MainWindow : Window
                 settings.LocalVolume = ConnectVolume;
                 updatingControls = true;
                 VolumeSlider.Value = ConnectVolume;
+                AudioVolumeSlider.Value = ConnectVolume;
                 updatingControls = false;
                 ApplySettings();
             }
@@ -310,6 +321,56 @@ public partial class MainWindow : Window
             FitWindowToVideo();
         }
         UpdateView();
+    }
+
+    internal void OnTrackInfoChanged(string title, string artist, string album)
+    {
+        if (!quitting && connected)
+        {
+            SetTrack(title, artist, album);
+        }
+    }
+
+    internal void OnCoverArtChanged(byte[] image)
+    {
+        if (quitting || !connected)
+        {
+            return;
+        }
+        try
+        {
+            BitmapImage bitmap = new();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.DecodePixelWidth = 176;
+            bitmap.StreamSource = new MemoryStream(image);
+            bitmap.EndInit();
+            bitmap.Freeze();
+            CoverImage.Source = bitmap;
+            coverArtTime = DateTime.UtcNow;
+        }
+        catch (Exception e) when (e is NotSupportedException or FileFormatException or ArgumentException)
+        {
+            CoverImage.Source = null;
+        }
+    }
+
+    private void SetTrack(string title, string artist, string album)
+    {
+        // A new track drops the previous cover. Senders send the new cover just
+        // before or just after the track details, so a cover that arrived a
+        // moment ago already belongs to this track.
+        if ((title != trackTitle || artist != trackArtist || album != trackAlbum) &&
+            DateTime.UtcNow - coverArtTime > TimeSpan.FromSeconds(2))
+        {
+            CoverImage.Source = null;
+        }
+        trackTitle = title;
+        trackArtist = artist;
+        trackAlbum = album;
+        TrackTitleText.Text = title.Length > 0 ? title : "Unknown track";
+        TrackDetailText.Text = string.Join(" · ", new[] { artist, album }.Where(s => s.Length > 0));
+        TrackDetailText.Visibility = TrackDetailText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal void OnPinRequest(int generation, string remoteAddress, string pin)
@@ -574,7 +635,18 @@ public partial class MainWindow : Window
             DateTime.UtcNow - serverStartingSince < ServerStartGrace;
         bool unavailable = !running && !starting;
 
-        if (connected)
+        // Music sent to the receiver arrives without any video.
+        bool audioOnly = connected && lastStats.AudioStreamRate > 0;
+        if (audioOnly)
+        {
+            HomeTitle.Text = connectedName.Length > 0 ? $"Playing audio from {connectedName}" : "Playing audio";
+            HomeDetail.Text = "Start Screen Mirroring on the device to show its screen.";
+            AudioVolumeText.Text = $"{settings.LocalVolume}%";
+            RemoteControls.Visibility = lastStats.RemoteControl != 0 ? Visibility.Visible : Visibility.Collapsed;
+            SenderVolumeText.Text = $"Volume on {(connectedName.Length > 0 ? connectedName : "the device")}"
+                + $"  {Percent(lastStats.SenderVolume)}%";
+        }
+        else if (connected)
         {
             HomeTitle.Text = connectedName.Length > 0 ? $"Connecting to {connectedName}" : "Connecting";
             HomeDetail.Text = "Waiting for the first video frame.";
@@ -599,6 +671,7 @@ public partial class MainWindow : Window
             HomeTitle.Text = "Receiver unavailable";
             HomeDetail.Text = "Bonjour is not responding. Restart it to make the receiver available again.";
         }
+        AudioCard.Visibility = audioOnly ? Visibility.Visible : Visibility.Collapsed;
         RestartBonjourButton.Visibility = unavailable && !disconnectNotice && !connected
             ? Visibility.Visible : Visibility.Collapsed;
         FirewallCard.Visibility = firewallStatus != FirewallStatus.Allowed && !connected
@@ -636,8 +709,9 @@ public partial class MainWindow : Window
             }
             UpdateHome();
         }
-        else if (serverState == Native.ServerStarting)
+        else if (serverState == Native.ServerStarting || (connected && !videoReady))
         {
+            // Also follows audio starting or stopping while no video is shown.
             UpdateHome();
         }
         if (ControlsPanel.Visibility == Visibility.Visible)
@@ -1082,8 +1156,32 @@ public partial class MainWindow : Window
         {
             return;
         }
-        settings.LocalVolume = (int)Math.Round(VolumeSlider.Value);
+        settings.LocalVolume = (int)Math.Round(((Slider)sender).Value);
+        // The session panel and the audio card each have a slider.
+        updatingControls = true;
+        VolumeSlider.Value = settings.LocalVolume;
+        AudioVolumeSlider.Value = settings.LocalVolume;
+        updatingControls = false;
+        VolumeText.Text = AudioVolumeText.Text = $"{settings.LocalVolume}%";
         ApplySettings();
+    }
+
+    // Play/pause, track and sender volume buttons; each carries its DACP
+    // command in Tag.
+    private void RemoteCommand_Click(object sender, RoutedEventArgs e)
+    {
+        if (connected && sender is FrameworkElement { Tag: string command })
+        {
+            Native.RemoteCommand(command);
+        }
+    }
+
+    private void Disconnect_Click(object sender, RoutedEventArgs e)
+    {
+        if (connected)
+        {
+            Native.Disconnect();
+        }
     }
 
     private async void RestartBonjour_Click(object sender, RoutedEventArgs e)

@@ -267,6 +267,23 @@ http_request_get_header(http_request_t *request, const char *name)
 	return NULL;
 }
 
+int
+http_request_get_header_count(http_request_t *request)
+{
+	assert(request);
+	return request->headers_size / 2;
+}
+
+const char *
+http_request_get_header_name(http_request_t *request, int index)
+{
+	assert(request);
+	if (index < 0 || index >= request->headers_size / 2) {
+		return NULL;
+	}
+	return request->headers[index * 2];
+}
+
 const char *
 http_request_get_data(http_request_t *request, int *datalen)
 {

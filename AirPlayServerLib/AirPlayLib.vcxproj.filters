@@ -28,6 +28,9 @@
     <Filter Include="plist">
       <UniqueIdentifier>{61df5b8a-db68-42dc-9781-9572a10f8d1f}</UniqueIdentifier>
     </Filter>
+    <Filter Include="alac">
+      <UniqueIdentifier>{203c9b8a-75c0-4293-a2ba-631dd4b139de}</UniqueIdentifier>
+    </Filter>
     <Filter Include="airplay">
       <UniqueIdentifier>{c9a139b4-92b2-415d-83b0-12f4c5e23244}</UniqueIdentifier>
     </Filter>
@@ -134,6 +137,30 @@
 	</ClInclude>
     <ClInclude Include="lib\plist.h">
       <Filter>airplay</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac_decoder.h">
+      <Filter>airplay</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac\ALACAudioTypes.h">
+      <Filter>alac</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac\ALACBitUtilities.h">
+      <Filter>alac</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac\ALACDecoder.h">
+      <Filter>alac</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac\EndianPortable.h">
+      <Filter>alac</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac\aglib.h">
+      <Filter>alac</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac\dplib.h">
+      <Filter>alac</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\alac\matrixlib.h">
+      <Filter>alac</Filter>
     </ClInclude>
     <ClInclude Include="lib\raop_buffer.h">
       <Filter>airplay</Filter>
@@ -301,6 +328,27 @@
     </ClCompile>
     <ClCompile Include="lib\raop.c">
       <Filter>airplay</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac_decoder.cpp">
+      <Filter>airplay</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ALACBitUtilities.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ALACDecoder.cpp">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\EndianPortable.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ag_dec.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\dp_dec.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\matrix_dec.c">
+      <Filter>alac</Filter>
     </ClCompile>
     <ClCompile Include="lib\raop_buffer.c">
       <Filter>airplay</Filter>

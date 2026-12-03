@@ -29,6 +29,8 @@ internal unsafe struct ApCallbacks
     public delegate* unmanaged[Cdecl]<int, void> PinClosed;
     public delegate* unmanaged[Cdecl]<int, int, void> KeyUp;
     public delegate* unmanaged[Cdecl]<void> DoubleClick;
+    public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, void> TrackInfoChanged;
+    public delegate* unmanaged[Cdecl]<byte*, int, void> CoverArtChanged;
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -65,6 +67,7 @@ internal unsafe struct ApStats
     public int AudioStreamRate;
     public int AudioDeviceRate;
     public fixed byte Renderer[32];
+    public int RemoteControl;
 }
 
 internal static unsafe partial class Native
@@ -89,6 +92,10 @@ internal static unsafe partial class Native
     [LibraryImport(Core, EntryPoint = "ap_debug_start", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int DebugStart(string commandLine, byte* pathOut, int pathOutSize);
+
+    [LibraryImport(Core, EntryPoint = "ap_debug_write", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void DebugWrite(string category, string text);
 
     [LibraryImport(Core, EntryPoint = "ap_check_bonjour")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -129,6 +136,10 @@ internal static unsafe partial class Native
     [LibraryImport(Core, EntryPoint = "ap_disconnect")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Disconnect();
+
+    [LibraryImport(Core, EntryPoint = "ap_remote_command", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void RemoteCommand(string command);
 
     [LibraryImport(Core, EntryPoint = "ap_set_capture_privacy")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -179,6 +190,8 @@ internal static unsafe class NativeCallbacks
             PinClosed = &OnPinClosed,
             KeyUp = &OnKeyUp,
             DoubleClick = &OnDoubleClick,
+            TrackInfoChanged = &OnTrackInfoChanged,
+            CoverArtChanged = &OnCoverArtChanged,
         };
     }
 
@@ -231,5 +244,21 @@ internal static unsafe class NativeCallbacks
     private static void OnDoubleClick()
     {
         Post(w => w.ToggleFullscreen());
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnTrackInfoChanged(byte* title, byte* artist, byte* album)
+    {
+        string titleText = Marshal.PtrToStringUTF8((nint)title) ?? "";
+        string artistText = Marshal.PtrToStringUTF8((nint)artist) ?? "";
+        string albumText = Marshal.PtrToStringUTF8((nint)album) ?? "";
+        Post(w => w.OnTrackInfoChanged(titleText, artistText, albumText));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnCoverArtChanged(byte* data, int size)
+    {
+        byte[] image = new ReadOnlySpan<byte>(data, size).ToArray();
+        Post(w => w.OnCoverArtChanged(image));
     }
 }

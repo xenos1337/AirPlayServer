@@ -230,9 +230,8 @@ CSDLPlayer::CSDLPlayer()
 	, m_serverStartRequested(false)
 	, m_serverStopRequested(false)
 	, m_serverStopTimedOut(false)
-	, m_advertisingChangeRequested(false)
 	, m_disconnectRequested(false)
-	, m_advertising(true)
+	, m_remoteControlAvailable(0)
 	, m_serverState(AP_SERVER_OFFLINE)
 	, m_serverStartRequestTime(0)
 	, m_appliedQualityPreset(-1)
@@ -408,21 +407,18 @@ void CSDLPlayer::serverThread()
 
 		bool stopRequested;
 		bool startRequested;
-		bool advertisingRequested;
-		bool advertising;
 		bool disconnectRequested;
+		std::queue<std::string> remoteCommands;
 		SServerRequest request;
 		{
 			CAutoLock oLock(m_mutexServer, "serverRequest");
+			std::swap(remoteCommands, m_remoteCommands);
 			stopRequested = m_serverStopRequested;
 			startRequested = m_serverStartRequested;
-			advertisingRequested = m_advertisingChangeRequested;
-			advertising = m_advertising;
 			disconnectRequested = m_disconnectRequested;
 			m_disconnectRequested = false;
 			request = m_serverRequest;
 			m_serverStartRequested = false;
-			m_advertisingChangeRequested = false;
 		}
 		if (stopRequested) {
 			break;
@@ -430,10 +426,12 @@ void CSDLPlayer::serverThread()
 		if (disconnectRequested) {
 			m_server.disconnectSender();
 		}
+		for (; !remoteCommands.empty(); remoteCommands.pop()) {
+			bool sent = m_server.sendRemoteCommand(remoteCommands.front().c_str());
+			DebugLogger::Write("audio", "remote command %s %s", remoteCommands.front().c_str(),
+				sent ? "accepted" : "failed");
+		}
 		if (!startRequested) {
-			if (advertisingRequested) {
-				m_server.setAdvertising(advertising);
-			}
 			continue;
 		}
 
@@ -450,10 +448,6 @@ void CSDLPlayer::serverThread()
 			m_server.start(this, request.name[0] != '\0' ? request.name : NULL,
 				request.pinEnabled ? m_sessionAirPlayPin : NULL,
 				request.displayWidth, request.displayHeight);
-			// A fresh registration advertises; keep it hidden during a session.
-			if (!advertising) {
-				m_server.setAdvertising(false);
-			}
 		}
 		// Another request may have arrived meanwhile; it keeps the state at
 		// "starting" until it has been handled too.
@@ -485,16 +479,23 @@ void CSDLPlayer::requestServerStart(bool pinEnabled, unsigned int displayWidth, 
 	SetEvent(m_serverWake);
 }
 
-// While a device streams, the receiver is not advertised, so other devices
-// do not offer it; ones that remember it are refused by the protocol library.
-void CSDLPlayer::requestAdvertising(bool enabled)
+void CSDLPlayer::requestRemoteCommand(const char* command)
 {
 	{
-		CAutoLock oLock(m_mutexServer, "requestAdvertising");
-		m_advertising = enabled;
-		m_advertisingChangeRequested = true;
+		CAutoLock oLock(m_mutexServer, "requestRemoteCommand");
+		// Each command can wait seconds for an unreachable sender; drop
+		// presses beyond a few instead of queueing them all.
+		if (m_remoteCommands.size() >= 4) {
+			return;
+		}
+		m_remoteCommands.push(command);
 	}
 	SetEvent(m_serverWake);
+}
+
+void CSDLPlayer::setRemoteControlAvailable(bool available)
+{
+	InterlockedExchange(&m_remoteControlAvailable, available ? 1 : 0);
 }
 
 void CSDLPlayer::requestDisconnect()
@@ -1041,7 +1042,6 @@ void CSDLPlayer::applyConnectionState(bool connected, const char* deviceName)
 		resetSessionStatistics();
 		m_connectionStartTime = connected ? GetTickCount() : 0;
 		m_videoReadyPending = connected;
-		requestAdvertising(!connected);
 		m_bConnected = connected;
 		if (connected && deviceName == NULL) {
 			m_connectedDeviceName[0] = '\0';
@@ -1777,6 +1777,7 @@ void CSDLPlayer::updateStatsSnapshot()
 	stats.audioDeviceRate = m_bAudioInited
 		? (int)(m_needsResampling ? m_systemSampleRate : m_streamSampleRate) : 0;
 	strncpy_s(stats.renderer, sizeof(stats.renderer), m_rendererName, _TRUNCATE);
+	stats.remoteControl = (int)InterlockedCompareExchange(&m_remoteControlAvailable, 0, 0);
 }
 
 void CSDLPlayer::outputVideo(SFgVideoFrame* data)
@@ -2573,6 +2574,20 @@ void CSDLPlayer::sdlAudioCallback(void* userdata, Uint8* stream, int len)
 
 	if (needLen > 0) {
 		pThis->m_audioUnderrunCount++;
+	}
+}
+
+void CSDLPlayer::trackInfoChanged(const char* title, const char* artist, const char* album)
+{
+	if (m_callbacks.trackInfoChanged != NULL && !isShuttingDown()) {
+		m_callbacks.trackInfoChanged(title, artist, album);
+	}
+}
+
+void CSDLPlayer::coverArtChanged(const unsigned char* data, int size)
+{
+	if (m_callbacks.coverArtChanged != NULL && !isShuttingDown()) {
+		m_callbacks.coverArtChanged(data, size);
 	}
 }
 

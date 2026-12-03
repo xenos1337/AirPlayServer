@@ -46,6 +46,18 @@ The desktop archive includes the GPL-3.0 license text. The corresponding source
 is included in this repository and in each GitHub release's automatically
 generated source archives.
 
+## Apple Lossless Audio Codec (ALAC)
+
+The decoder half of Apple's ALAC reference implementation is under
+`AirPlayServerLib/lib/alac`, unmodified from
+[macosforge/alac](https://github.com/macosforge/alac) at commit `c38887c`. It
+decodes the Apple Lossless audio that senders use for audio-only AirPlay
+sessions.
+
+- Copyright: Apple Inc.
+- License: Apache-2.0
+- License text: `AirPlayServerLib/lib/alac/LICENSE`
+
 ## Other vendored source
 
 The repository also contains cryptographic, networking, SDL, and sample

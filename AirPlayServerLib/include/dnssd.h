@@ -25,6 +25,10 @@ DNSSD_API int dnssd_register_raop(dnssd_t *dnssd, const char *name, unsigned sho
 DNSSD_API int dnssd_register_airplay(dnssd_t *dnssd, const char *name, unsigned short port,
 	const char *hwaddr, int hwaddrlen, int password);
 
+/* Finds the remote control (DACP) port a sender advertises for an audio
+ * session. Blocks for up to timeout_ms. Returns 0 on success. */
+DNSSD_API int dnssd_resolve_dacp(dnssd_t *dnssd, const char *dacp_id, unsigned short *port, int timeout_ms);
+
 DNSSD_API void dnssd_unregister_raop(dnssd_t *dnssd);
 DNSSD_API void dnssd_unregister_airplay(dnssd_t *dnssd);
 

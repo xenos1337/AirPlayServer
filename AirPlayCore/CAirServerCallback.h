@@ -41,6 +41,9 @@ public:
 		const char* pairingFingerprint);
 
 	virtual void log(int level, const char* msg);
+	virtual void trackInfoChanged(const char* title, const char* artist, const char* album);
+	virtual void coverArtChanged(const unsigned char* data, int size);
+	virtual void remoteControlChanged(bool available);
 
 protected:
 	CSDLPlayer* m_pPlayer;

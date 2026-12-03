@@ -74,6 +74,24 @@ typedef void (DNSSD_STDCALL *DNSServiceRegisterReply)
     const char                          *domain,
     void                                *context
     );
+typedef void (DNSSD_STDCALL *DNSServiceResolveReply)
+    (
+    DNSServiceRef                       sdRef,
+    DNSServiceFlags                     flags,
+    uint32_t                            interfaceIndex,
+    DNSServiceErrorType                 errorCode,
+    const char                          *fullname,
+    const char                          *hosttarget,
+    uint16_t                            port,
+    uint16_t                            txtLen,
+    const unsigned char                 *txtRecord,
+    void                                *context
+    );
+# ifdef WIN32
+typedef SOCKET dnssd_sock_t;
+# else
+typedef int dnssd_sock_t;
+# endif
 
 #else
 # include <dns_sd.h>
@@ -96,6 +114,19 @@ typedef DNSServiceErrorType (DNSSD_STDCALL *DNSServiceRegister_t)
     void                                *context
     );
 typedef void (DNSSD_STDCALL *DNSServiceRefDeallocate_t)(DNSServiceRef sdRef);
+typedef DNSServiceErrorType (DNSSD_STDCALL *DNSServiceResolve_t)
+    (
+    DNSServiceRef                       *sdRef,
+    DNSServiceFlags                     flags,
+    uint32_t                            interfaceIndex,
+    const char                          *name,
+    const char                          *regtype,
+    const char                          *domain,
+    DNSServiceResolveReply              callBack,
+    void                                *context
+    );
+typedef DNSServiceErrorType (DNSSD_STDCALL *DNSServiceProcessResult_t)(DNSServiceRef sdRef);
+typedef dnssd_sock_t (DNSSD_STDCALL *DNSServiceRefSockFD_t)(DNSServiceRef sdRef);
 typedef void (DNSSD_STDCALL *TXTRecordCreate_t)
     (
     TXTRecordRef     *txtRecord,
@@ -128,6 +159,10 @@ struct dnssd_s {
 	TXTRecordGetLength_t       TXTRecordGetLength;
 	TXTRecordGetBytesPtr_t     TXTRecordGetBytesPtr;
 	TXTRecordDeallocate_t      TXTRecordDeallocate;
+	/* Optional: only needed to find a sender's remote control port. */
+	DNSServiceResolve_t        DNSServiceResolve;
+	DNSServiceProcessResult_t  DNSServiceProcessResult;
+	DNSServiceRefSockFD_t      DNSServiceRefSockFD;
 
 	DNSServiceRef raopService;
 	DNSServiceRef airplayService;
@@ -162,6 +197,9 @@ dnssd_init(int *error)
 	dnssd->TXTRecordGetLength = (TXTRecordGetLength_t)GetProcAddress(dnssd->module, "TXTRecordGetLength");
 	dnssd->TXTRecordGetBytesPtr = (TXTRecordGetBytesPtr_t)GetProcAddress(dnssd->module, "TXTRecordGetBytesPtr");
 	dnssd->TXTRecordDeallocate = (TXTRecordDeallocate_t)GetProcAddress(dnssd->module, "TXTRecordDeallocate");
+	dnssd->DNSServiceResolve = (DNSServiceResolve_t)GetProcAddress(dnssd->module, "DNSServiceResolve");
+	dnssd->DNSServiceProcessResult = (DNSServiceProcessResult_t)GetProcAddress(dnssd->module, "DNSServiceProcessResult");
+	dnssd->DNSServiceRefSockFD = (DNSServiceRefSockFD_t)GetProcAddress(dnssd->module, "DNSServiceRefSockFD");
 
 	if (!dnssd->DNSServiceRegister || !dnssd->DNSServiceRefDeallocate || !dnssd->TXTRecordCreate ||
 	    !dnssd->TXTRecordSetValue || !dnssd->TXTRecordGetLength || !dnssd->TXTRecordGetBytesPtr ||
@@ -185,6 +223,9 @@ dnssd_init(int *error)
 	dnssd->TXTRecordGetLength = (TXTRecordGetLength_t)dlsym(dnssd->module, "TXTRecordGetLength");
 	dnssd->TXTRecordGetBytesPtr = (TXTRecordGetBytesPtr_t)dlsym(dnssd->module, "TXTRecordGetBytesPtr");
 	dnssd->TXTRecordDeallocate = (TXTRecordDeallocate_t)dlsym(dnssd->module, "TXTRecordDeallocate");
+	dnssd->DNSServiceResolve = (DNSServiceResolve_t)dlsym(dnssd->module, "DNSServiceResolve");
+	dnssd->DNSServiceProcessResult = (DNSServiceProcessResult_t)dlsym(dnssd->module, "DNSServiceProcessResult");
+	dnssd->DNSServiceRefSockFD = (DNSServiceRefSockFD_t)dlsym(dnssd->module, "DNSServiceRefSockFD");
 
 	if (!dnssd->DNSServiceRegister || !dnssd->DNSServiceRefDeallocate || !dnssd->TXTRecordCreate ||
 	    !dnssd->TXTRecordSetValue || !dnssd->TXTRecordGetLength || !dnssd->TXTRecordGetBytesPtr ||
@@ -202,6 +243,9 @@ dnssd_init(int *error)
 	dnssd->TXTRecordGetLength = &TXTRecordGetLength;
 	dnssd->TXTRecordGetBytesPtr = &TXTRecordGetBytesPtr;
 	dnssd->TXTRecordDeallocate = &TXTRecordDeallocate;
+	dnssd->DNSServiceResolve = &DNSServiceResolve;
+	dnssd->DNSServiceProcessResult = &DNSServiceProcessResult;
+	dnssd->DNSServiceRefSockFD = &DNSServiceRefSockFD;
 #endif
 
 	return dnssd;
@@ -359,6 +403,59 @@ dnssd_unregister_raop(dnssd_t *dnssd)
 		dnssd->DNSServiceRefDeallocate(dnssd->raopService);
 		dnssd->raopService = NULL;
 	}
+}
+
+typedef struct {
+	int done;
+	unsigned short port;
+} dnssd_resolve_result_t;
+
+static void DNSSD_STDCALL
+dnssd_resolve_reply(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceIndex,
+	DNSServiceErrorType errorCode, const char *fullname, const char *hosttarget,
+	uint16_t port, uint16_t txtLen, const unsigned char *txtRecord, void *context)
+{
+	dnssd_resolve_result_t *result = context;
+	result->done = 1;
+	if (errorCode == 0) {
+		result->port = ntohs(port);
+	}
+}
+
+int
+dnssd_resolve_dacp(dnssd_t *dnssd, const char *dacp_id, unsigned short *port, int timeout_ms)
+{
+	char name[64];
+	DNSServiceRef service = NULL;
+	dnssd_resolve_result_t result = {0, 0};
+	struct timeval timeout;
+	fd_set fds;
+	dnssd_sock_t socket;
+
+	assert(dnssd);
+	if (!dnssd->DNSServiceResolve || !dnssd->DNSServiceProcessResult || !dnssd->DNSServiceRefSockFD ||
+		!dacp_id || !port) {
+		return -1;
+	}
+	snprintf(name, sizeof(name), "iTunes_Ctrl_%s", dacp_id);
+	if (dnssd->DNSServiceResolve(&service, 0, 0, name, "_dacp._tcp", "local.",
+		dnssd_resolve_reply, &result) != 0) {
+		return -1;
+	}
+	socket = dnssd->DNSServiceRefSockFD(service);
+	FD_ZERO(&fds);
+	FD_SET(socket, &fds);
+	timeout.tv_sec = timeout_ms / 1000;
+	timeout.tv_usec = (timeout_ms % 1000) * 1000;
+	if (select((int)socket + 1, &fds, NULL, NULL, &timeout) > 0) {
+		dnssd->DNSServiceProcessResult(service);
+	}
+	dnssd->DNSServiceRefDeallocate(service);
+	if (!result.done || result.port == 0) {
+		return -1;
+	}
+	*port = result.port;
+	return 0;
 }
 
 void

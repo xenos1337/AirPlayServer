@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include "Airplay2Head.h"
 #include <queue>
+#include <string>
 #include "SDL.h"
 #undef main
 #include "AirPlayCore.h"
@@ -54,6 +55,8 @@ public:
 	void requestRestart();
 	// Ends the connected sender's session.
 	void requestDisconnect();
+	void requestRemoteCommand(const char* command);
+	void setRemoteControlAvailable(bool available);
 
 	static void getMonitorSize(HWND window, unsigned int& width, unsigned int& height);
 
@@ -66,6 +69,9 @@ public:
 	void outputAudio(SFgAudioFrame* data);
 	// Audio volume control (volume in dB: 0.0 = max, -144.0 = mute)
 	void setVolume(float dbVolume);
+	// Network thread; passed straight to the UI, which keeps the current track.
+	void trackInfoChanged(const char* title, const char* artist, const char* album);
+	void coverArtChanged(const unsigned char* data, int size);
 
 private:
 	static DWORD WINAPI renderThreadProc(LPVOID parameter);
@@ -86,7 +92,6 @@ private:
 	void applyReceiverSettings();
 	void requestServerStart(bool pinEnabled, unsigned int displayWidth, unsigned int displayHeight);
 	void stopServerThread();
-	void requestAdvertising(bool enabled);
 	static DWORD WINAPI serverThreadProc(LPVOID parameter);
 	void serverThread();
 	void resetSessionStatistics();
@@ -258,9 +263,9 @@ private:
 	bool m_serverStartRequested;
 	bool m_serverStopRequested;
 	bool m_serverStopTimedOut;
-	bool m_advertisingChangeRequested;
 	bool m_disconnectRequested;
-	bool m_advertising;
+	std::queue<std::string> m_remoteCommands;  // Guarded by m_mutexServer
+	volatile LONG m_remoteControlAvailable;
 	volatile LONG m_serverState;  // AP_SERVER_*
 	DWORD m_serverStartRequestTime;  // Render thread only
 

@@ -23,14 +23,13 @@ public:
 		unsigned int displayWidth, unsigned int displayHeight, bool compressedOnly = false);
 	void stop();
 	float setScale(float fRatio);
-	// Withdraws or restores the Bonjour advertisement without stopping the
-	// receiver, so others stop seeing it while a device is streaming.
-	void setAdvertising(bool enabled);
 	// Ends the active sender's session.
 	void disconnect();
+	// Sends a DACP remote control command (such as "playpause") to the
+	// sender. Blocks on the network for up to a few seconds.
+	bool sendRemoteCommand(const char* command);
 
 protected:
-	int registerServices();
 	void clearChannels();
 	FgAirplayChannel* getChannel(const char* remoteDeviceId);
 
@@ -39,6 +38,8 @@ protected:
 // 	static void* audio_init(void* opaque, int bits, int channels, int samplerate);
 	static void audio_set_volume(void* cls, void* session, float volume, const char* remoteName, const char* remoteDeviceId);
 	static void audio_set_metadata(void* cls, void* session, const void* buffer, int buflen, const char* remoteName, const char* remoteDeviceId);
+	static void audio_remote_control_id(void* cls, const char* dacpId, const char* activeRemote,
+		const char* remoteName, const char* remoteDeviceId);
 	static void audio_set_coverart(void* cls, void* session, const void* buffer, int buflen, const char* remoteName, const char* remoteDeviceId);
 // 	static void audio_process_ap(void* cls, void* session, const void* buffer, int buflen);
 	static void audio_process(void* cls, pcm_data_struct* data, const char* remoteName, const char* remoteDeviceId);
@@ -84,11 +85,9 @@ protected:
 	bool					m_compressedOnly;
 	FgAirplayChannelMap		m_mapChannel;
 
-	// Bonjour registration details, kept to re-advertise after a session.
-	std::string				m_serviceName;
-	unsigned short			m_raopPort;
-	unsigned short			m_airplayPort;
-	char					m_hwaddr[6];
-	bool					m_pinRequired;
-	bool					m_advertising;
+	// The sender's remote control identity, from its audio session headers.
+	void*					m_mutexRemote;
+	std::string				m_dacpId;
+	std::string				m_activeRemote;
+	unsigned short			m_dacpPort;
 };
