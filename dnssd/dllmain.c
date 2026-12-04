@@ -39,7 +39,7 @@ BOOL APIENTRY	DllMain( HANDLE inModule, DWORD inReason, LPVOID inReserved )
 BOOL
 IsSystemServiceDisabled()
 {
-	ENUM_SERVICE_STATUS	*	lpService = NULL;
+	ENUM_SERVICE_STATUSA	*	lpService = NULL;
 	SC_HANDLE					sc;
 	BOOL							ret = FALSE;
 	BOOL							ok;
@@ -63,7 +63,7 @@ IsSystemServiceDisabled()
 	{
 		// Call EnumServicesStatus using the handle returned by OpenSCManager
 
-		ok = EnumServicesStatus ( sc, srvType, srvState, lpService, dwBytes, &bytesNeeded, &srvCount, &resumeHandle );
+		ok = EnumServicesStatusA ( sc, srvType, srvState, lpService, dwBytes, &bytesNeeded, &srvCount, &resumeHandle );
 
 		if ( ok || ( GetLastError() != ERROR_MORE_DATA ) )
 		{
@@ -77,7 +77,7 @@ IsSystemServiceDisabled()
 
 		dwBytes = bytesNeeded;
 
-		lpService = ( ENUM_SERVICE_STATUS* ) malloc( dwBytes );
+		lpService = ( ENUM_SERVICE_STATUSA* ) malloc( dwBytes );
 		require_action( lpService, exit, ret = FALSE );
 	}
 

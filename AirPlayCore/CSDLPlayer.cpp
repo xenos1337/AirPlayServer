@@ -112,8 +112,8 @@ static DWORD GetSystemAudioSampleRate()
 	HRESULT hr;
 
 	// Initialize COM (required for WASAPI)
-	hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-	bool comInitialized = SUCCEEDED(hr) || hr == S_FALSE || hr == RPC_E_CHANGED_MODE;
+	HRESULT hrInit = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+	bool comInitialized = SUCCEEDED(hrInit) || hrInit == RPC_E_CHANGED_MODE;
 
 	if (!comInitialized) {
 		return 0;
@@ -160,7 +160,7 @@ cleanup:
 	if (pEnumerator) pEnumerator->Release();
 
 	// Only uninitialize COM if we successfully initialized it (not if it was already initialized)
-	if (hr != RPC_E_CHANGED_MODE) {
+	if (SUCCEEDED(hrInit)) {
 		CoUninitialize();
 	}
 
@@ -308,6 +308,7 @@ CSDLPlayer::CSDLPlayer()
 	m_perfIdx = 0;
 	m_perfAccumFrameTime = 0.0f;
 	m_perfAccumLatency = 0.0f;
+	m_perfAccumLatencyCount = 0;
 	m_perfAccumCount = 0;
 
 	// Initialize YUV double buffer
@@ -995,6 +996,7 @@ void CSDLPlayer::resetSessionStatistics()
 	m_perfIdx = 0;
 	m_perfAccumFrameTime = 0.0f;
 	m_perfAccumLatency = 0.0f;
+	m_perfAccumLatencyCount = 0;
 	m_perfAccumCount = 0;
 	m_qpcPerfLastUpdate.QuadPart = 0;
 	m_qpcPerfLogStart.QuadPart = 0;
@@ -1661,6 +1663,7 @@ void CSDLPlayer::renderFrame()
 		latencyMs = (double)(qpcNow.QuadPart - frameArrivalQpc) * 1000.0 / (double)m_qpcFreq.QuadPart;
 		if (latencyMs >= 0.0 && latencyMs < 1000.0) {
 			m_perfAccumLatency += (float)latencyMs;
+			m_perfAccumLatencyCount++;
 		} else {
 			latencyMs = 0.0;
 		}
@@ -1679,7 +1682,8 @@ void CSDLPlayer::renderFrame()
 			m_perfFps[m_perfIdx] = m_currentFPS;
 			m_perfDisplayFps[m_perfIdx] = m_displayFPS;
 			m_perfFrameTime[m_perfIdx] = m_perfAccumFrameTime / (float)m_perfAccumCount;
-			m_perfLatency[m_perfIdx] = m_perfAccumLatency / (float)m_perfAccumCount;
+			m_perfLatency[m_perfIdx] = (m_perfAccumLatencyCount > 0)
+				? m_perfAccumLatency / (float)m_perfAccumLatencyCount : 0.0f;
 			m_perfBitrate[m_perfIdx] = m_currentBitrateMbps;
 			// Sample audio queue depth (with lock)
 			{
@@ -1697,6 +1701,7 @@ void CSDLPlayer::renderFrame()
 		m_perfIdx = (m_perfIdx + 1) % PERF_HISTORY;
 		m_perfAccumFrameTime = 0.0f;
 		m_perfAccumLatency = 0.0f;
+		m_perfAccumLatencyCount = 0;
 		m_perfAccumCount = 0;
 		m_qpcPerfLastUpdate = qpcNow;
 
@@ -1757,7 +1762,7 @@ void CSDLPlayer::updateStatsSnapshot()
 	stats.sourceFps = m_currentFPS;
 	stats.displayFps = m_displayFPS;
 	stats.frameTimeMs = (m_perfAccumCount > 0) ? m_perfAccumFrameTime / (float)m_perfAccumCount : 0.0f;
-	stats.latencyMs = (m_perfAccumCount > 0) ? m_perfAccumLatency / (float)m_perfAccumCount : 0.0f;
+	stats.latencyMs = (m_perfAccumLatencyCount > 0) ? m_perfAccumLatency / (float)m_perfAccumLatencyCount : 0.0f;
 	stats.bitrateMbps = m_currentBitrateMbps;
 	stats.targetFps = (float)(1000.0 / m_targetFrameIntervalMs);
 	stats.videoWidth = m_videoWidth;
@@ -1882,7 +1887,9 @@ void CSDLPlayer::outputVideo(SFgVideoFrame* data)
 		// Publish: make this buffer available for render thread
 		InterlockedExchange(&m_yuvReadIdx, writeIdx);
 		InterlockedExchange(&m_yuvWriteIdx, 1 - writeIdx);
-		InterlockedExchange(&m_yuvReady, 1);
+		if (InterlockedExchange(&m_yuvReady, 1) == 1) {
+			m_droppedFrames++;
+		}
 	}
 
 	// Update statistics
@@ -1972,7 +1979,12 @@ void CSDLPlayer::outputAudio(SFgAudioFrame* data)
 		// Ensure we have enough buffer space
 		int outBufferSize = outSamples * channels * bytesPerSample;
 		if (outBufferSize > m_resampleBufferSize) {
-			m_resampleBuffer = (uint8_t*)realloc(m_resampleBuffer, outBufferSize);
+			uint8_t* resized = (uint8_t*)realloc(m_resampleBuffer, outBufferSize);
+			if (resized == NULL) {
+				delete dataClone;
+				return;
+			}
+			m_resampleBuffer = resized;
 			m_resampleBufferSize = outBufferSize;
 		}
 

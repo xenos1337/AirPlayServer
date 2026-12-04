@@ -971,8 +971,8 @@ public partial class MainWindow : Window
             targetWidth = (int)((long)targetHeight * videoWidth / videoHeight);
         }
 
-        int outerWidth = Math.Clamp(targetWidth + chromeWidth, (int)Math.Round(MinWidth * scale), work.Width);
-        int outerHeight = Math.Clamp(targetHeight + chromeHeight, (int)Math.Round(MinHeight * scale), work.Height);
+        int outerWidth = Math.Clamp(targetWidth + chromeWidth, Math.Min((int)Math.Round(MinWidth * scale), work.Width), work.Width);
+        int outerHeight = Math.Clamp(targetHeight + chromeHeight, Math.Min((int)Math.Round(MinHeight * scale), work.Height), work.Height);
         int x = Math.Clamp((window.Left + window.Right - outerWidth) / 2, work.Left, work.Right - outerWidth);
         int y = Math.Clamp((window.Top + window.Bottom - outerHeight) / 2, work.Top, work.Bottom - outerHeight);
         Win32.SetWindowPos(hwnd, 0, x, y, outerWidth, outerHeight, Win32.SwpNoZOrder | Win32.SwpNoActivate);

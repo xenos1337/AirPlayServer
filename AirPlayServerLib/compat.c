@@ -35,7 +35,7 @@ int gettimeofday(struct timeval* tv/*in*/, struct timezone* tz/*in*/)
 }
 
 int pthread_cond_timedwait(cond_handle_t* __cond, mutex_handle_t* __mutex, const struct timespec* __timeout) {
-    (void)__mutex;
+    BOOL released = ReleaseMutex(*__mutex);
     if (__timeout != NULL) {
         struct timeval now;
         LONGLONG timeout_ms;
@@ -52,6 +52,9 @@ int pthread_cond_timedwait(cond_handle_t* __cond, mutex_handle_t* __mutex, const
     }
     else {
         WaitForSingleObject(*__cond, INFINITE);
+    }
+    if (released) {
+        WaitForSingleObject(*__mutex, INFINITE);
     }
     return 0;
 }

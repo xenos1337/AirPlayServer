@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 
@@ -21,7 +22,15 @@ public partial class UpdateWindow : Window
 
     private void Update_Click(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo(pageUrl) { UseShellExecute = true });
+        try
+        {
+            Process.Start(new ProcessStartInfo(pageUrl) { UseShellExecute = true });
+        }
+        catch (Win32Exception)
+        {
+            MessageBox.Show(this, $"Could not open the release page. Download the update from:\n\n{pageUrl}",
+                "AirPlay Server", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
         Close();
     }
 

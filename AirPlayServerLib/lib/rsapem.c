@@ -90,7 +90,7 @@ rsapem_init(const char *pemstr)
 
 	data = NULL;
 	datalen = rsapem_read_vector(rsapem, &data);
-	if (datalen != 1 && data[0] != 0x00) {
+	if (datalen != 1 || data[0] != 0x00) {
 		free(data);
 		rsapem_destroy(rsapem);
 		return NULL;

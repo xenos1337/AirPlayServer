@@ -219,16 +219,15 @@ raop_rtp_mirror_t *raop_rtp_mirror_init(logger_t *logger, raop_callbacks_t *call
         return NULL;
     }
     if (raop_rtp_parse_remote(raop_rtp_mirror, remote, remotelen) < 0) {
+        mirror_buffer_destroy(raop_rtp_mirror->buffer);
         free(raop_rtp_mirror);
         return NULL;
     }
-	memset(raop_rtp_mirror->remoteName, 0, 128);
-	memset(raop_rtp_mirror->remoteDeviceId, 0, 128);
 	if (remoteName != NULL) {
-		strncpy(raop_rtp_mirror->remoteName, remoteName, min(128, strlen(remoteName)));
+		strncpy(raop_rtp_mirror->remoteName, remoteName, sizeof(raop_rtp_mirror->remoteName) - 1);
 	}
 	if (remoteDeviceId != NULL) {
-		strncpy(raop_rtp_mirror->remoteDeviceId, remoteDeviceId, min(128, strlen(remoteDeviceId)));
+		strncpy(raop_rtp_mirror->remoteDeviceId, remoteDeviceId, sizeof(raop_rtp_mirror->remoteDeviceId) - 1);
 	}
 
     raop_rtp_mirror->running = 0;
@@ -256,16 +255,12 @@ mirror_timing_wait_for_next_probe(raop_rtp_mirror_t *raop_rtp_mirror)
 {
     struct timeval now;
     struct timespec outtime;
-#ifndef WIN32
     MUTEX_LOCK(raop_rtp_mirror->time_mutex);
-#endif // !WIN32
     gettimeofday(&now, NULL);
     outtime.tv_sec = now.tv_sec + MIRROR_TIMING_PROBE_INTERVAL_SECONDS;
     outtime.tv_nsec = now.tv_usec * 1000;
     pthread_cond_timedwait(&raop_rtp_mirror->time_cond, &raop_rtp_mirror->time_mutex, &outtime);
-#ifndef WIN32
     MUTEX_UNLOCK(raop_rtp_mirror->time_mutex);
-#endif // !WIN32
 }
 
 static THREAD_RETVAL
@@ -437,7 +432,7 @@ raop_rtp_mirror_thread(void *arg)
             stream_fd = accept(raop_rtp_mirror->mirror_data_sock, (struct sockaddr *)&saddr, &saddrlen);
             if (stream_fd == -1) {
                 /* FIXME: Error happened */
-                logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "Error in accept %d %s", errno, strerror(errno));
+                logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "Error in accept %d", SOCKET_GET_ERROR());
                 exceptionExit = 1;
                 break;
             }
@@ -921,13 +916,9 @@ void raop_rtp_mirror_stop(raop_rtp_mirror_t *raop_rtp_mirror) {
         closesocket(mirror_time_sock);
     }
 
-#ifndef WIN32
     MUTEX_LOCK(raop_rtp_mirror->time_mutex);
-#endif // !WIN32
     COND_SIGNAL(raop_rtp_mirror->time_cond);
-#ifndef WIN32
     MUTEX_UNLOCK(raop_rtp_mirror->time_mutex);
-#endif // !WIN32
 
     logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "Join mirror thread");
     THREAD_JOIN(raop_rtp_mirror->thread_mirror);
@@ -1008,7 +999,7 @@ raop_rtp_init_mirror_sockets(raop_rtp_mirror_t *raop_rtp_mirror, int use_ipv6)
     raop_rtp_mirror->mirror_data_lport = dport;
     raop_rtp_mirror->mirror_timing_lport = tport;
 
-    logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "Mirror data port: %d, timing port: ", dport, tport);
+    logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "Mirror data port: %d, timing port: %d", dport, tport);
 
     return 0;
 

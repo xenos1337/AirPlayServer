@@ -163,7 +163,7 @@ private:
 
 	// Video statistics
 	unsigned long long m_totalFrames;       // Total frames received
-	unsigned long long m_droppedFrames;     // Frames dropped due to queue full
+	unsigned long long m_droppedFrames;     // Frames overwritten before they were displayed
 	DWORD m_fpsStartTime;                   // Start time for FPS calculation
 	unsigned int m_fpsFrameCount;           // Frame count for FPS calculation
 	float m_currentFPS;                     // Current FPS
@@ -297,6 +297,7 @@ private:
 	LARGE_INTEGER m_qpcPerfLastUpdate;    // QPC when last perf sample was written
 	float m_perfAccumFrameTime;           // Accumulated frame times this second
 	float m_perfAccumLatency;             // Accumulated latency this second
+	int m_perfAccumLatencyCount;          // Number of latency samples accumulated this second
 	int m_perfAccumCount;                 // Number of frames accumulated this second
 
 	// Double-buffered YUV420P planes for lockless producer-consumer pattern

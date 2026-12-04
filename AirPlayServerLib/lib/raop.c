@@ -772,10 +772,9 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
   //          raop_rtp_mirror_destroy(conn->raop_rtp_mirror);
   //          conn->raop_rtp_mirror = NULL;
   //      }
-	}
-	if (handler == NULL && strcmp(method, "FLUSH")) {
+	} else {
 		logger_log(conn->raop->logger, LOGGER_WARNING,
-		           "Unhandled RAOP control request %s %s", method, url ? url : "");
+		           "Unhandled RAOP control request %s %s", method, url);
 	}
 	if (!strcmp(method, "SETUP") || !strcmp(method, "RECORD") || !strcmp(method, "SET_PARAMETER")) {
 		char names[512] = "";
@@ -884,6 +883,7 @@ raop_init_with_seed(int max_clients, raop_callbacks_t *callbacks, const unsigned
 	raop->logger = logger_init();
 	pairing = pairing_seed ? pairing_init_seed(pairing_seed) : pairing_init_generate();
 	if (!pairing) {
+		logger_destroy(raop->logger);
 		free(raop);
 		return NULL;
 	}
@@ -899,6 +899,7 @@ raop_init_with_seed(int max_clients, raop_callbacks_t *callbacks, const unsigned
 	httpd = httpd_init(raop->logger, &httpd_cbs, max_clients);
 	if (!httpd) {
 		pairing_destroy(pairing);
+		logger_destroy(raop->logger);
 		free(raop);
 		return NULL;
 	}
@@ -1049,16 +1050,15 @@ raop_set_identity(raop_t *raop, const char *name, const char *hwaddr, int hwaddr
 
 void raop_log(raop_t* raop, int level, const char* fmt, ...)
 {
-	static char buffer[4096];
+	char buffer[4096];
 	va_list ap;
-	// Security: Ensure buffer doesn't overflow with vsnprintf
 
 	buffer[sizeof(buffer) - 1] = '\0';
 	va_start(ap, fmt);
 	vsnprintf(buffer, sizeof(buffer) - 1, fmt, ap);
 	va_end(ap);
 
-	logger_log(raop->logger, level, buffer);
+	logger_log(raop->logger, level, "%s", buffer);
 }
 
 int

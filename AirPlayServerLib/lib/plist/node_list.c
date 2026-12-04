@@ -62,6 +62,8 @@ int node_list_add(node_list_t* list, node_t* node) {
 	if (last) {
 		// but only if the node list is not empty
 		last->next = node;
+	} else {
+		list->begin = node;
 	}
 
 	// Set the lists prev to the new last element

@@ -63,8 +63,8 @@ struct raop_rtp_s {
     /* Remote address as sockaddr */
     struct sockaddr_storage remote_saddr;
     socklen_t remote_saddr_len;
-    const char remoteName[128];
-    const char remoteDeviceId[128];
+    char remoteName[128];
+    char remoteDeviceId[128];
 
     /* MUTEX LOCKED VARIABLES START */
     /* These variables only edited mutex locked */
@@ -165,16 +165,15 @@ raop_rtp_init(logger_t *logger, raop_callbacks_t *callbacks, const unsigned char
         return NULL;
     }
     if (raop_rtp_parse_remote(raop_rtp, remote, remotelen) < 0) {
+		raop_buffer_destroy(raop_rtp->buffer);
 		free(raop_rtp);
 		return NULL;
 	}
-    memset(raop_rtp->remoteName, 0, 128);
-	memset(raop_rtp->remoteDeviceId, 0, 128);
     if (remoteName != NULL) {
-        strncpy(raop_rtp->remoteName, remoteName, min(128, strlen(remoteName)));
+        strncpy(raop_rtp->remoteName, remoteName, sizeof(raop_rtp->remoteName) - 1);
     }
 	if (remoteDeviceId != NULL) {
-		strncpy(raop_rtp->remoteDeviceId, remoteDeviceId, min(128, strlen(remoteDeviceId)));
+		strncpy(raop_rtp->remoteDeviceId, remoteDeviceId, sizeof(raop_rtp->remoteDeviceId) - 1);
 	}
 
     raop_rtp->running = 0;
@@ -390,7 +389,7 @@ raop_rtp_thread_time(void *arg)
     struct sockaddr_storage saddr;
     socklen_t saddrlen;
     unsigned char packet[128];
-    unsigned int packetlen;
+    int packetlen;
     unsigned char time[32]={0x80,0xd2,0x00,0x07,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
             ,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
     };
@@ -412,19 +411,23 @@ raop_rtp_thread_time(void *arg)
         int sendlen = sendto(raop_rtp->tsock, (char *)time, sizeof(time), 0, (struct sockaddr *) &raop_rtp->remote_saddr, raop_rtp->remote_saddr_len);
         logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_time sendlen = %d", sendlen);
 
-        saddrlen = sizeof(saddr);
-        packetlen = recvfrom(raop_rtp->tsock, (char *)packet, sizeof(packet), 0,
-                             (struct sockaddr *)&saddr, &saddrlen);
-        int type_t = packet[1] & ~0x80;
-        logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_time receive time type_t 0x%02x, packetlen = %d", type_t, packetlen);
-        if (type_t == 0x53) {
-
+        /* Wait for the reply with a timeout so stop can join this thread
+         * when the sender no longer answers. */
+        fd_set rfds;
+        struct timeval tv;
+        FD_ZERO(&rfds);
+        FD_SET(raop_rtp->tsock, &rfds);
+        tv.tv_sec = 1;
+        tv.tv_usec = 0;
+        if (select(raop_rtp->tsock + 1, &rfds, NULL, NULL, &tv) > 0) {
+            saddrlen = sizeof(saddr);
+            packetlen = recvfrom(raop_rtp->tsock, (char *)packet, sizeof(packet), 0,
+                                 (struct sockaddr *)&saddr, &saddrlen);
+            logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_time receive time packetlen = %d", packetlen);
+            if (packetlen >= 32) {
+                rec_pts = byteutils_read_timeStamp(packet, 16);
+            }
         }
-        uint64_t Origin_Timestamp = byteutils_read_timeStamp(packet, 8);
-        uint64_t Receive_Timestamp = byteutils_read_timeStamp(packet, 16);
-        uint64_t Transmit_Timestamp = byteutils_read_timeStamp(packet, 24);
-
-        rec_pts = Receive_Timestamp;
 
         struct timeval now;
         struct timespec outtime;
@@ -446,7 +449,7 @@ raop_rtp_thread_udp(void *arg)
     raop_rtp_t *raop_rtp = arg;
     logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp");
     unsigned char packet[RAOP_PACKET_LEN];
-    unsigned int packetlen;
+    int packetlen;
     struct sockaddr_storage saddr;
     socklen_t saddrlen;
     assert(raop_rtp);
@@ -489,19 +492,21 @@ raop_rtp_thread_udp(void *arg)
            saddrlen = sizeof(saddr);
            packetlen = recvfrom(raop_rtp->csock, (char *)packet, sizeof(packet), 0,
                                 (struct sockaddr *)&saddr, &saddrlen);
+            if (packetlen >= 4) {
+                memcpy(&raop_rtp->control_saddr, &saddr, saddrlen);
+                raop_rtp->control_saddr_len = saddrlen;
+                int type_c = packet[1] & ~0x80;
+                logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp type_c 0x%02x, packetlen = %d", type_c, packetlen);
+                if (type_c == 0x56) {
+                    if (raop_buffer_queue(raop_rtp->buffer, packet+4, packetlen-4, &raop_rtp->callbacks) < 0) {
+                        logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp dropped invalid resent packet, packetlen = %d", packetlen);
+                    }
 
-            memcpy(&raop_rtp->control_saddr, &saddr, saddrlen);
-            raop_rtp->control_saddr_len = saddrlen;
-            int type_c = packet[1] & ~0x80;
-            logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp type_c 0x%02x, packetlen = %d", type_c, packetlen);
-            if (type_c == 0x56) {
-                int ret = raop_buffer_queue(raop_rtp->buffer, packet+4, packetlen-4, &raop_rtp->callbacks);
-                assert(ret >= 0);
+                } else if (type_c == 0x54) {
 
-            } else if (type_c == 0x54) {
-
-            } else {
-                logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp unknown packet");
+                } else {
+                    logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp unknown packet");
+                }
             }
         }
         if (FD_ISSET(raop_rtp->dsock, &rfds)) {
@@ -526,7 +531,10 @@ raop_rtp_thread_udp(void *arg)
                 uint16_t bits_per_sample;
 
                 buf_ret = raop_buffer_queue(raop_rtp->buffer, packet, packetlen, &raop_rtp->callbacks);
-                assert(buf_ret >= 0);
+                if (buf_ret < 0) {
+                    logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp dropped invalid audio packet, packetlen = %d", packetlen);
+                    continue;
+                }
                 /* Decode all frames in queue */
                 while (1) {
                     /* The dequeue API leaves format outputs untouched for a
@@ -672,6 +680,7 @@ raop_rtp_set_metadata(raop_rtp_t *raop_rtp, const char *data, int datalen)
 
     /* Set metadata in thread instead */
     MUTEX_LOCK(raop_rtp->run_mutex);
+    free(raop_rtp->metadata);
     raop_rtp->metadata = metadata;
     raop_rtp->metadata_len = datalen;
     MUTEX_UNLOCK(raop_rtp->run_mutex);
@@ -693,6 +702,7 @@ raop_rtp_set_coverart(raop_rtp_t *raop_rtp, const char *data, int datalen)
 
     /* Set coverart in thread instead */
     MUTEX_LOCK(raop_rtp->run_mutex);
+    free(raop_rtp->coverart);
     raop_rtp->coverart = coverart;
     raop_rtp->coverart_len = datalen;
     MUTEX_UNLOCK(raop_rtp->run_mutex);

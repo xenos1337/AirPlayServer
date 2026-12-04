@@ -80,6 +80,7 @@ struct raop_buffer_s {
 	/* Compression type from the audio SETUP; exactly one decoder exists for
 	 * the compressed types, none for PCM. */
 	int compression;
+	int samples_per_frame;
 	raop_aac_decoder_t *decoder;
 	alac_decoder_t *alac;
 
@@ -197,7 +198,8 @@ float_to_s16(double sample)
 	if (sample >= 1.0) {
 		return SHRT_MAX;
 	}
-	return (short)lrint(sample * 32768.0);
+	const long value = lrint(sample * 32768.0);
+	return (short)(value > SHRT_MAX ? SHRT_MAX : value);
 }
 
 static int
@@ -382,11 +384,14 @@ decode_packet(raop_buffer_t *raop_buffer, const unsigned char *packet, int packe
 			return 0;
 		}
 		break;
-	default:
+	case RAOP_COMPRESSION_AAC_LC:
+	case RAOP_COMPRESSION_AAC_ELD:
 		return decode_ffmpeg_aac(raop_buffer->decoder, raop_buffer->logger,
 			packet, packet_size, entry->audio_buffer, entry->audio_buffer_size,
 			&entry->audio_buffer_len, &entry->sample_rate, &entry->channels,
 			&entry->bits_per_sample);
+	default:
+		return -1;
 	}
 
 	entry->audio_buffer_len = samples * RAOP_AUDIO_MAX_CHANNELS * (int)sizeof(short);
@@ -400,13 +405,15 @@ int
 raop_buffer_set_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame)
 {
 	assert(raop_buffer);
-	if (compression == raop_buffer->compression) {
+	if (compression == raop_buffer->compression
+		&& (compression != RAOP_COMPRESSION_ALAC || samples_per_frame == raop_buffer->samples_per_frame)) {
 		return 0;
 	}
 	logger_log(raop_buffer->logger, LOGGER_INFO,
 		"Audio format: compression type %d, %d samples per frame", compression, samples_per_frame);
 	destroy_decoders(raop_buffer);
 	raop_buffer->compression = 0;
+	raop_buffer->samples_per_frame = samples_per_frame;
 	return create_decoder(raop_buffer, compression, samples_per_frame);
 }
 

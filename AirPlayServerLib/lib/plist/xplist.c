@@ -1258,14 +1258,14 @@ static void node_from_xml(parse_ctx ctx, plist_t *plist)
                     }
                     if (tp->begin) {
                         int requires_free = 0;
-                        char *str_content = text_parts_get_content(tp, 0, NULL, &requires_free);
+                        size_t size = 0;
+                        char *str_content = text_parts_get_content(tp, 0, &size, &requires_free);
                         if (!str_content) {
                             PLIST_XML_ERR("Could not get text content for '%s' node\n", tag);
                             text_parts_free(first_part.next);
                             ctx->err++;
                             goto err_out;
                         }
-                        size_t size = tp->length;
                         if (size > 0) {
                             data->buff = base64decode(str_content, &size);
                             data->length = size;
@@ -1305,7 +1305,7 @@ static void node_from_xml(parse_ctx ctx, plist_t *plist)
                             char strval[32];
                             struct TM btime;
                             strncpy(strval, str_content, length);
-                            strval[tp->length] = '\0';
+                            strval[length] = '\0';
                             parse_date(strval, &btime);
                             timev = timegm64(&btime);
                         } else {

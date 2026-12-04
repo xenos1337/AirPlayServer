@@ -40,7 +40,8 @@ uint64_t byteutils_read_int(unsigned char* b, int offset) {
 }
 //s->us
 uint64_t byteutils_read_timeStamp(unsigned char* b, int offset) {
-    return (byteutils_read_int(b, offset) * 1000000) + ((byteutils_read_int(b, offset + 4) * 1000000) / INT_32_MAX);
+    uint64_t seconds = (uint32_t)(byteutils_read_int(b, offset) - OFFSET_1900_TO_1970);
+    return (seconds * 1000000) + ((byteutils_read_int(b, offset + 4) * 1000000) / INT_32_MAX);
 }
 // us time to ntp
 void byteutils_put_timeStamp(unsigned char* b, int offset, uint64_t time) {

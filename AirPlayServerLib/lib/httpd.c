@@ -85,6 +85,7 @@ httpd_init(logger_t *logger, httpd_callbacks_t *callbacks, int max_connections)
 	/* Initial status joined */
 	httpd->running = 0;
 	httpd->joined = 1;
+	MUTEX_CREATE(httpd->run_mutex);
 	MUTEX_CREATE(httpd->connections_mutex);
 
 	return httpd;
@@ -96,6 +97,7 @@ httpd_destroy(httpd_t *httpd)
 	if (httpd) {
 		httpd_stop(httpd);
 
+		MUTEX_DESTROY(httpd->run_mutex);
 		MUTEX_DESTROY(httpd->connections_mutex);
 		free(httpd->connections);
 		free(httpd);
@@ -148,7 +150,17 @@ httpd_accept_connection(httpd_t *httpd, int server_fd, int is_ipv6)
 	remote_saddrlen = sizeof(remote_saddr);
 	fd = accept(server_fd, (struct sockaddr *)&remote_saddr, &remote_saddrlen);
 	if (fd == -1) {
-		/* FIXME: Error happened */
+		int err = SOCKET_GET_ERROR();
+		if (err == SOCKET_ERRORNAME(ECONNRESET) || err == SOCKET_ERRORNAME(ECONNABORTED) ||
+		    err == SOCKET_ERRORNAME(EINTR) || err == SOCKET_ERRORNAME(EAGAIN)) {
+			logger_log(httpd->logger, LOGGER_WARNING, "Transient error accepting connection %d", err);
+			return 0;
+		}
+		MUTEX_LOCK(httpd->run_mutex);
+		if (httpd->running) {
+			logger_log(httpd->logger, LOGGER_ERR, "Error accepting connection %d", err);
+		}
+		MUTEX_UNLOCK(httpd->run_mutex);
 		return -1;
 	}
 
@@ -269,8 +281,12 @@ httpd_thread(void *arg)
 			/* Timeout happened */
 			continue;
 		} else if (ret == -1) {
-			/* FIXME: Error happened */
-			logger_log(httpd->logger, LOGGER_INFO, "Error in select");
+			int err = SOCKET_GET_ERROR();
+			MUTEX_LOCK(httpd->run_mutex);
+			if (httpd->running) {
+				logger_log(httpd->logger, LOGGER_ERR, "Error in select %d", err);
+			}
+			MUTEX_UNLOCK(httpd->run_mutex);
 			break;
 		}
 
@@ -383,6 +399,7 @@ httpd_thread(void *arg)
 	}
 
 	/* Close server sockets since they are not used any more */
+	MUTEX_LOCK(httpd->run_mutex);
 	if (httpd->server_fd4 != -1) {
 		shutdown(httpd->server_fd4, SHUT_RDWR);
 		closesocket(httpd->server_fd4);
@@ -393,6 +410,7 @@ httpd_thread(void *arg)
 		closesocket(httpd->server_fd6);
 		httpd->server_fd6 = -1;
 	}
+	MUTEX_UNLOCK(httpd->run_mutex);
 
 	logger_log(httpd->logger, LOGGER_INFO, "Exiting HTTP thread: %d", httpd->thread);
 

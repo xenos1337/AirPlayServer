@@ -492,6 +492,7 @@ airplay_init_with_seed(int max_clients, airplay_callbacks_t *callbacks, const ch
 	airplay->logger = logger_init();
 	pairing = pairing_seed ? pairing_init_seed(pairing_seed) : pairing_init_generate();
 	if (!pairing) {
+		logger_destroy(airplay->logger);
 		free(airplay);
 		return NULL;
 	}
@@ -507,6 +508,7 @@ airplay_init_with_seed(int max_clients, airplay_callbacks_t *callbacks, const ch
 	if (!httpd)
 	{
 		pairing_destroy(pairing);
+		logger_destroy(airplay->logger);
 		free(airplay);
 		return NULL;
 	}
@@ -514,7 +516,9 @@ airplay_init_with_seed(int max_clients, airplay_callbacks_t *callbacks, const ch
 	mirror_server = httpd_init(airplay->logger, &httpd_cbs, max_clients);
 	if (!mirror_server)
 	{
-		free(httpd);
+		httpd_destroy(httpd);
+		pairing_destroy(pairing);
+		logger_destroy(airplay->logger);
 		free(airplay);
 		return NULL;
 	}
