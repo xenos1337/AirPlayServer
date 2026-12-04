@@ -13,8 +13,8 @@ CAirServer::CAirServer()
 
 CAirServer::~CAirServer()
 {
-    delete m_pCallback;
     stop();
+    delete m_pCallback;
 }
 
 bool getHostName(char hostName[512]) 

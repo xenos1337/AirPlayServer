@@ -105,11 +105,6 @@ int put_string(const char *str, char **ptr)
     size_t len;
     if (!str) str = "";
     len = strlen(str) + 1;
-    // Safety: limit string size to prevent buffer overflow
-    // DNS strings should be well under 256 bytes in practice
-    if (len > 256) {
-        return -1;  // Error: string too long
-    }
     memcpy(*ptr, str, len);
     *ptr += len;
     return 0;

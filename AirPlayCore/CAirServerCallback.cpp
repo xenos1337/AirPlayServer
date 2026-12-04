@@ -24,7 +24,7 @@ void CAirServerCallback::setPlayer(CSDLPlayer* pPlayer)
 void CAirServerCallback::connected(const char* remoteName, const char* remoteDeviceId) {
 	DebugLogger::Write("connection", "connected name=%s device=%s", remoteName ? remoteName : "(null)", remoteDeviceId ? remoteDeviceId : "(null)");
 	if (remoteDeviceId != NULL) {
-		strncpy(m_chRemoteDeviceId, remoteDeviceId, 128);
+		strncpy_s(m_chRemoteDeviceId, remoteDeviceId, _TRUNCATE);
 	}
 
 	setlocale(LC_CTYPE, "");
@@ -46,18 +46,24 @@ void CAirServerCallback::disconnected(const char* remoteName, const char* remote
 	}
 }
 
+// Media is only played from the first device that sends it.
+static bool acceptsDevice(char (&currentDeviceId)[128], const char* remoteDeviceId)
+{
+	if (remoteDeviceId == NULL)
+	{
+		return false;
+	}
+	if (currentDeviceId[0] == '\0')
+	{
+		strncpy_s(currentDeviceId, remoteDeviceId, _TRUNCATE);
+	}
+	return 0 == strncmp(currentDeviceId, remoteDeviceId, sizeof(currentDeviceId) - 1);
+}
+
 void CAirServerCallback::outputAudio(SFgAudioFrame* data, const char* remoteName, const char* remoteDeviceId)
 {
-	if (m_pPlayer)
+	if (m_pPlayer && acceptsDevice(m_chRemoteDeviceId, remoteDeviceId))
 	{
-		if (m_chRemoteDeviceId[0] == '\0' && remoteDeviceId != NULL)
-		{
-			strncpy(m_chRemoteDeviceId, remoteDeviceId, 128);
-		}
-		if (0 != strcmp(m_chRemoteDeviceId, remoteDeviceId))
-		{
-			return;
-		}
 		m_pPlayer->outputAudio(data);
 	}
 }
@@ -71,16 +77,8 @@ void CAirServerCallback::outputH264AccessUnit(SFgH264AccessUnit* data, const cha
 
 void CAirServerCallback::outputVideo(SFgVideoFrame* data, const char* remoteName, const char* remoteDeviceId)
 {
-	if (m_pPlayer)
+	if (m_pPlayer && acceptsDevice(m_chRemoteDeviceId, remoteDeviceId))
 	{
-		if (m_chRemoteDeviceId[0] == '\0' && remoteDeviceId != NULL)
-		{
-			strncpy(m_chRemoteDeviceId, remoteDeviceId, 128);
-		}
-		if (0 != strcmp(m_chRemoteDeviceId, remoteDeviceId))
-		{
-			return;
-		}
 		m_pPlayer->outputVideo(data);
 	}
 }
@@ -127,7 +125,8 @@ void CAirServerCallback::setVolume(float volume, const char* remoteName, const c
 
 void CAirServerCallback::trackInfoChanged(const char* title, const char* artist, const char* album)
 {
-	DebugLogger::Write("audio", "track title=%s artist=%s album=%s", title, artist, album);
+	DebugLogger::Write("audio", "track title=%s artist=%s album=%s", title ? title : "(null)",
+		artist ? artist : "(null)", album ? album : "(null)");
 	if (m_pPlayer)
 	{
 		m_pPlayer->trackInfoChanged(title, artist, album);

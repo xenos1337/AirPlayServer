@@ -57,13 +57,21 @@ long FgAirplayChannel::release()
 int FgAirplayChannel::initFFmpeg(const void* privatedata, int privatedatalen) {
 	if (m_pCodec == NULL) {
 		m_pCodec = avcodec_find_decoder(AV_CODEC_ID_H264);
-		m_pCodecCtx = avcodec_alloc_context3(m_pCodec);
+		if (m_pCodec == NULL) {
+			return -1;
+		}
 	}
-	if (m_pCodec == NULL) {
+
+	avcodec_free_context(&m_pCodecCtx);
+	m_pCodecCtx = avcodec_alloc_context3(m_pCodec);
+	if (m_pCodecCtx == NULL) {
 		return -1;
 	}
 
-	m_pCodecCtx->extradata = (uint8_t*)av_malloc(privatedatalen);
+	m_pCodecCtx->extradata = (uint8_t*)av_mallocz(privatedatalen + AV_INPUT_BUFFER_PADDING_SIZE);
+	if (m_pCodecCtx->extradata == NULL) {
+		return -1;
+	}
 	m_pCodecCtx->extradata_size = privatedatalen;
 	memcpy(m_pCodecCtx->extradata, privatedata, privatedatalen);
 	m_pCodecCtx->pix_fmt = AV_PIX_FMT_YUV420P;
@@ -191,8 +199,8 @@ int FgAirplayChannel::decodeH264Data(SFgH264Data* data, const char* remoteName, 
 
 int FgAirplayChannel::scaleH264Data(SFgVideoFrame* pSrcFrame)
 {
-	int nScreenWidth = pSrcFrame->width * m_fScaleRatio;
-	int nScreenHeight = pSrcFrame->height * m_fScaleRatio;
+	int nScreenWidth = (int)(pSrcFrame->width * m_fScaleRatio) & ~1;
+	int nScreenHeight = (int)(pSrcFrame->height * m_fScaleRatio) & ~1;
 	if (m_pSwsCtx && m_sVideoFrameScale.width != nScreenWidth || m_sVideoFrameScale.height != nScreenHeight)
 	{
 		sws_freeContext(m_pSwsCtx);

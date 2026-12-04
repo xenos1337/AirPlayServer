@@ -125,6 +125,26 @@ bool loadOrCreatePairingSeed(std::array<unsigned char, kPairingSeedSize>& seed)
 	return true;
 }
 
+bool deriveHardwareAddress(const std::array<unsigned char, kPairingSeedSize>& seed, char address[6])
+{
+	BCRYPT_ALG_HANDLE algorithm = NULL;
+	if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) != 0) {
+		return false;
+	}
+
+	unsigned char digest[32] = {};
+	const NTSTATUS status = BCryptHash(algorithm, NULL, 0,
+		const_cast<PUCHAR>(seed.data()), static_cast<ULONG>(seed.size()), digest, sizeof(digest));
+	BCryptCloseAlgorithmProvider(algorithm, 0);
+	if (status != 0) {
+		return false;
+	}
+
+	memcpy(address, digest, 6);
+	address[0] = static_cast<char>((digest[0] & 0xFE) | 0x02);
+	return true;
+}
+
 } // namespace
 
 FgAirplayServer::FgAirplayServer()
@@ -199,9 +219,15 @@ int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN],
 	int ret = 0;
 	do {
 
-		if (!loadConfiguredHardwareAddress(hwaddr))
+		if (!loadConfiguredHardwareAddress(hwaddr) && !GetPrimaryMacAddress(hwaddr))
 		{
-			GetPrimaryMacAddress(hwaddr);
+			const bool derived = hasPersistentPairingSeed && deriveHardwareAddress(pairingSeed, hwaddr);
+			if (m_pCallback)
+			{
+				m_pCallback->log(RAOP_LOG_WARNING, derived
+					? "No usable network adapter address, using one derived from the pairing seed"
+					: "No usable network adapter address, using the default hardware address");
+			}
 		}
 
 		m_pAirplay = hasPersistentPairingSeed

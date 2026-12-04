@@ -663,13 +663,6 @@ public:
 		{
 			std::lock_guard<std::mutex> lock(m_stateMutex);
 			approvalSessionId = m_sessionId;
-			m_deviceName = deviceName;
-			m_deviceId = deviceId;
-			m_deviceModel = deviceModel;
-			m_deviceOsName = deviceOsName;
-			m_deviceOsVersion = deviceOsVersion;
-			m_deviceOsBuildVersion = deviceOsBuildVersion;
-			m_deviceSourceVersion = deviceSourceVersion;
 		}
 		unsigned long long approvalGeneration = 0;
 		bool anotherApprovalIsPending = false;
@@ -682,6 +675,16 @@ public:
 			}
 			else
 			{
+				{
+					std::lock_guard<std::mutex> stateLock(m_stateMutex);
+					m_deviceName = deviceName;
+					m_deviceId = deviceId;
+					m_deviceModel = deviceModel;
+					m_deviceOsName = deviceOsName;
+					m_deviceOsVersion = deviceOsVersion;
+					m_deviceOsBuildVersion = deviceOsBuildVersion;
+					m_deviceSourceVersion = deviceSourceVersion;
+				}
 				correlation = ensurePairingCorrelationLocked(approvalSessionId, true);
 				if (!deviceId.empty())
 				{
@@ -1201,7 +1204,8 @@ public:
 	{
 		const std::string message = msg ? msg : "native receiver error";
 		handlePairingLog(message);
-		const bool audioDecodeFailure = containsInsensitive(message, "ffmpeg aac decode error");
+		const bool audioDecodeFailure = containsInsensitive(message, "ffmpeg aac decode error")
+			|| containsInsensitive(message, "alac decode error");
 		if (audioDecodeFailure)
 		{
 			m_audioDropped.fetch_add(1);

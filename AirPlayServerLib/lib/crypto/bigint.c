@@ -120,16 +120,13 @@ void bi_terminate(BI_CTX *ctx)
     bi_depermanent(ctx->bi_radix); 
     bi_free(ctx, ctx->bi_radix);
 
+#ifdef CONFIG_SSL_FULL_MODE
     if (ctx->active_count != 0)
     {
-#ifdef CONFIG_SSL_FULL_MODE
         printf("bi_terminate: there were %d un-freed bigints\n",
                        ctx->active_count);
-#endif
-        // Security: Return error instead of aborting
-        // This ensures graceful error handling in production
-        return NULL;  // Signal error by returning NULL
     }
+#endif
 
     bi_clear_cache(ctx);
     free(ctx);

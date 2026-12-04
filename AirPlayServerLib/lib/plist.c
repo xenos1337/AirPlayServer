@@ -7,6 +7,7 @@
 
 #define BPLIST_HEADER_LEN 8
 #define BPLIST_TRAILER_LEN 32
+#define BPLIST_MAX_DEPTH 64
 
 typedef struct {
 	uint64_t length;
@@ -108,13 +109,25 @@ serialize_integer(uint8_t *data, uint64_t *dataidx, uint8_t length, int64_t valu
 static int
 parse_real(const uint8_t *data, uint64_t dataidx, uint64_t length, double *value)
 {
+	uint64_t bits = 0;
+	uint64_t i;
+
 	assert(data);
 	assert(value);
 
+	if (length != 4 && length != 8) {
+		return -1;
+	}
+	for (i=0; i<length; i++) {
+		bits = (bits << 8) | data[dataidx + i];
+	}
 	if (length == 4) {
-		*value = *((float *) &data[dataidx]);
+		uint32_t bits32 = (uint32_t) bits;
+		float floatval;
+		memcpy(&floatval, &bits32, sizeof(floatval));
+		*value = floatval;
 	} else {
-		*value = *((double *) &data[dataidx]);
+		memcpy(value, &bits, sizeof(*value));
 	}
 	return length;
 }
@@ -250,9 +263,10 @@ bplist_serialize_object(int64_t *reftab, uint64_t *reftabidx, uint8_t reflen, ui
 		data[(*dataidx)++] = PLIST_TYPE_INTEGER | blist_integer_length(value);
 		serialize_integer(data, dataidx, integer_length(value), value);
 	} else if (object->type == PLIST_TYPE_REAL) {
+		int64_t bits;
 		data[(*dataidx)++] = PLIST_TYPE_REAL | 3;
-		memcpy(&data[*dataidx], &object->value.value_real, sizeof(double));
-		*dataidx += sizeof(double);
+		memcpy(&bits, &object->value.value_real, sizeof(bits));
+		serialize_integer(data, dataidx, 8, bits);
 	} else if (object->type == PLIST_TYPE_DATA) {
 		int64_t length = (int64_t) object->value.value_data.length;
 		if (length < 15) {
@@ -322,7 +336,7 @@ bplist_serialize_object(int64_t *reftab, uint64_t *reftabidx, uint8_t reflen, ui
 }
 
 static plist_object_t *
-bplist_parse_object(const int64_t *reftab, uint64_t reftablen, uint64_t reftabidx, const uint8_t *data, uint64_t datalen, uint8_t reflen)
+bplist_parse_object(const int64_t *reftab, uint64_t reftablen, uint64_t reftabidx, const uint8_t *data, uint64_t datalen, uint8_t reflen, int depth)
 {
 	plist_object_t *object;
 	uint64_t dataidx;
@@ -330,7 +344,7 @@ bplist_parse_object(const int64_t *reftab, uint64_t reftablen, uint64_t reftabid
 	uint64_t length;
 	int ret;
 
-	if (reftabidx >= reftablen) {
+	if (reftabidx >= reftablen || depth > BPLIST_MAX_DEPTH) {
 		return NULL;
 	}
 	dataidx = reftab[reftabidx];
@@ -352,7 +366,7 @@ bplist_parse_object(const int64_t *reftab, uint64_t reftablen, uint64_t reftabid
 		if ((lentype & 0xf0) != PLIST_TYPE_INTEGER) {
 			return NULL;
 		}
-		lenlength = (1 << lentype & 0x0f);
+		lenlength = 1 << (lentype & 0x0f);
 		if (dataidx + lenlength > datalen) {
 			return NULL;
 		}
@@ -447,7 +461,7 @@ bplist_parse_object(const int64_t *reftab, uint64_t reftablen, uint64_t reftabid
 				break;
 			}
 			dataidx += reflen;
-			values[i] = bplist_parse_object(reftab, reftablen, valueidx, data, datalen, reflen);
+			values[i] = bplist_parse_object(reftab, reftablen, valueidx, data, datalen, reflen, depth + 1);
 			if (!values[i]) {
 				break;
 			}
@@ -494,7 +508,7 @@ bplist_parse_object(const int64_t *reftab, uint64_t reftablen, uint64_t reftabid
 				break;
 			}
 			dataidx += reflen;
-			obj = bplist_parse_object(reftab, reftablen, keyidx, data, datalen, reflen);
+			obj = bplist_parse_object(reftab, reftablen, keyidx, data, datalen, reflen, depth + 1);
 			if (!obj) {
 				break;
 			}
@@ -516,7 +530,7 @@ bplist_parse_object(const int64_t *reftab, uint64_t reftablen, uint64_t reftabid
 				break;
 			}
 			dataidx += reflen;
-			values[vi] = bplist_parse_object(reftab, reftablen, valueidx, data, datalen, reflen);
+			values[vi] = bplist_parse_object(reftab, reftablen, valueidx, data, datalen, reflen, depth + 1);
 			if (!values[vi]) {
 				break;
 			}
@@ -883,7 +897,7 @@ plist_object_from_bplist(const uint8_t *data, uint32_t datalen)
 	for (i=0; i<objects; i++) {
 		parse_integer(data, reftaboffset + i*offlen, offlen, &reftab[i]);
 	}
-	object = bplist_parse_object(reftab, objects, rootid, data, datalen, reflen);
+	object = bplist_parse_object(reftab, objects, rootid, data, datalen, reflen, 0);
 	free(reftab);
 
 	return object;
@@ -989,7 +1003,7 @@ plist_object_destroy(plist_object_t *object)
 #ifdef MAIN
 #include <stdio.h>
 
-#define SAMPLE_BPLIST "\x62\x70\x6c\x69\x73\x74\x30\x30\xd7\x01\x03\x05\x07\x09\x0b\x0d\x02\x04\x06\x08\x0a\x0c\x0e\x54\x74\x72\x75\x65\x08\x55\x66\x61\x6c\x73\x65\x09\x57\x69\x6e\x74\x65\x67\x65\x72\x12\x00\xbc\x61\x4e\x54\x72\x65\x61\x6c\x23\x5d\x1d\x5b\x2a\xca\xc0\xf3\x3f\x54\x64\x61\x74\x61\x44\x64\x61\x74\x61\x56\x73\x74\x72\x69\x6e\x67\x5c\x73\x74\x72\x69\x6e\x67\x20\x76\x61\x6c\x75\x65\x55\x61\x72\x72\x61\x79\xa2\x0f\x10\x55\x66\x69\x72\x73\x74\x56\x73\x65\x63\x6f\x6e\x64\x08\x17\x1c\x1d\x23\x24\x2c\x31\x36\x3f\x44\x49\x50\x5d\x63\x66\x6c\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x11\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x73"
+#define SAMPLE_BPLIST "\x62\x70\x6c\x69\x73\x74\x30\x30\xd7\x01\x03\x05\x07\x09\x0b\x0d\x02\x04\x06\x08\x0a\x0c\x0e\x54\x74\x72\x75\x65\x08\x55\x66\x61\x6c\x73\x65\x09\x57\x69\x6e\x74\x65\x67\x65\x72\x12\x00\xbc\x61\x4e\x54\x72\x65\x61\x6c\x23\x3f\xf3\xc0\xca\x2a\x5b\x1d\x5d\x54\x64\x61\x74\x61\x44\x64\x61\x74\x61\x56\x73\x74\x72\x69\x6e\x67\x5c\x73\x74\x72\x69\x6e\x67\x20\x76\x61\x6c\x75\x65\x55\x61\x72\x72\x61\x79\xa2\x0f\x10\x55\x66\x69\x72\x73\x74\x56\x73\x65\x63\x6f\x6e\x64\x08\x17\x1c\x1d\x23\x24\x2c\x31\x36\x3f\x44\x49\x50\x5d\x63\x66\x6c\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x11\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x73"
 
 static void
 test_decode()

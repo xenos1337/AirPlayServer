@@ -40,7 +40,7 @@ AP_API int __cdecl ap_check_bonjour(unsigned long* error)
 	// permission failure is not reported as "not installed".
 	bool canStart = true;
 	SC_HANDLE service = OpenServiceW(manager, L"Bonjour Service",
-		SERVICE_QUERY_STATUS | SERVICE_START);
+		SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_PAUSE_CONTINUE);
 	if (service == NULL) {
 		canStart = false;
 		service = OpenServiceW(manager, L"Bonjour Service", SERVICE_QUERY_STATUS);
@@ -56,7 +56,9 @@ AP_API int __cdecl ap_check_bonjour(unsigned long* error)
 		(status.dwCurrentState == SERVICE_STOPPED || status.dwCurrentState == SERVICE_PAUSED)) {
 		if (!canStart) {
 			result = AP_BONJOUR_STOPPED;
-		} else if (!StartServiceW(service, 0, NULL)) {
+		} else if (status.dwCurrentState == SERVICE_PAUSED
+			? !ControlService(service, SERVICE_CONTROL_CONTINUE, &status)
+			: !StartServiceW(service, 0, NULL)) {
 			DWORD startError = GetLastError();
 			if (startError != ERROR_SERVICE_ALREADY_RUNNING) {
 				result = AP_BONJOUR_START_FAILED;
