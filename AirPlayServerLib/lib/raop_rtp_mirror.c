@@ -22,7 +22,7 @@
 #define MIRROR_STREAM_RECEIVE_TIMEOUT_MS 5000
 #define MIRROR_STREAM_RECONNECT_GRACE_MS 120000
 #define MIRROR_TIMING_RESPONSE_TIMEOUT_MS 300
-#define MIRROR_TIMING_PROBE_INTERVAL_MS 3000
+#define MIRROR_TIMING_PROBE_INTERVAL_SECONDS 3
 #define MIRROR_TIMING_TIMEOUT_REPORT_INTERVAL 10
 /* How long the stream thread waits for data before it looks at the running
  * flag and the reconnect deadline again. */
@@ -220,7 +220,7 @@ static void
 mirror_timing_wait_for_next_probe(raop_rtp_mirror_t *raop_rtp_mirror)
 {
     MUTEX_LOCK(raop_rtp_mirror->time_mutex);
-    cond_wait_ms(&raop_rtp_mirror->time_cond, &raop_rtp_mirror->time_mutex, MIRROR_TIMING_PROBE_INTERVAL_MS);
+    cond_wait_ms(&raop_rtp_mirror->time_cond, &raop_rtp_mirror->time_mutex, MIRROR_TIMING_PROBE_INTERVAL_SECONDS * 1000);
     MUTEX_UNLOCK(raop_rtp_mirror->time_mutex);
 }
 
