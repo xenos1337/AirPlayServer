@@ -1,6 +1,0 @@
-// AirPlayServer.cpp
-
-void fnAirPlayServer()
-{
-}
-

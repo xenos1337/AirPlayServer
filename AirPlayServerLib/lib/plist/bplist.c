@@ -20,17 +20,14 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
-#ifdef HAVE_CONFIG_H
-#include <config.h>
-#endif
+/* Modified for AirPlayServer: builds with MSVC (no GCC extensions, all
+ * multi-byte values read and written byte by byte), and the parser limits
+ * nesting depth and the number of nodes it creates. */
 
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <assert.h>
-
-#include <ctype.h>
-#include <inttypes.h>
+#include <stdint.h>
 
 #include "plist/plist.h"
 #include "plist.h"
@@ -47,14 +44,14 @@
 #define BPLIST_VERSION          ((uint8_t*)"00")
 #define BPLIST_VERSION_SIZE     2
 
-typedef struct __attribute__((packed)) {
-    uint8_t unused[6];
-    uint8_t offset_size;
-    uint8_t ref_size;
-    uint64_t num_objects;
-    uint64_t root_object_index;
-    uint64_t offset_table_offset;
-} bplist_trailer_t;
+/* unused[6], offset_size, ref_size, num_objects, root_object_index,
+ * offset_table_offset; the 64-bit fields are big-endian. */
+#define BPLIST_TRAILER_SIZE     32
+
+/* AirPlay control messages nest five or six levels deep and hold well under
+ * two hundred nodes. */
+#define BPLIST_MAX_DEPTH        32
+#define BPLIST_MAX_NODES        16384
 
 enum
 {
@@ -76,87 +73,32 @@ enum
     BPLIST_MASK = 0xF0
 };
 
-union plist_uint_ptr
+/* Reads a big-endian unsigned integer of size bytes; only the low 64 bits of
+ * a wider one are kept. */
+static uint64_t read_be(const char *data, uint64_t size)
 {
-    const void *src;
-    uint8_t *u8ptr;
-    uint16_t *u16ptr;
-    uint32_t *u32ptr;
-    uint64_t *u64ptr;
-};
+    const uint8_t *bytes = (const uint8_t *)data;
+    uint64_t value = 0;
+    uint64_t i;
 
-#define get_unaligned(ptr)			  \
-  ({                                              \
-    struct __attribute__((packed)) {		  \
-      typeof(*(ptr)) __v;			  \
-    } *__p = (void *) (ptr);			  \
-    __p->__v;					  \
-  })
+    if (size > 8) {
+        bytes += size - 8;
+        size = 8;
+    }
+    for (i = 0; i < size; i++) {
+        value = (value << 8) | bytes[i];
+    }
+    return value;
+}
 
-
-#ifndef bswap16
-#define bswap16(x)   ((((x) & 0xFF00) >> 8) | (((x) & 0x00FF) << 8))
-#endif
-
-#ifndef bswap32
-#define bswap32(x)   ((((x) & 0xFF000000) >> 24) \
-                    | (((x) & 0x00FF0000) >>  8) \
-                    | (((x) & 0x0000FF00) <<  8) \
-                    | (((x) & 0x000000FF) << 24))
-#endif
-
-#ifndef bswap64
-#define bswap64(x)   ((((x) & 0xFF00000000000000ull) >> 56) \
-                    | (((x) & 0x00FF000000000000ull) >> 40) \
-                    | (((x) & 0x0000FF0000000000ull) >> 24) \
-                    | (((x) & 0x000000FF00000000ull) >>  8) \
-                    | (((x) & 0x00000000FF000000ull) <<  8) \
-                    | (((x) & 0x0000000000FF0000ull) << 24) \
-                    | (((x) & 0x000000000000FF00ull) << 40) \
-                    | (((x) & 0x00000000000000FFull) << 56))
-#endif
-
-#ifndef be16toh
-#ifdef __BIG_ENDIAN__
-#define be16toh(x) (x)
-#else
-#define be16toh(x) bswap16(x)
-#endif
-#endif
-
-#ifndef be32toh
-#ifdef __BIG_ENDIAN__
-#define be32toh(x) (x)
-#else
-#define be32toh(x) bswap32(x)
-#endif
-#endif
-
-#ifndef be64toh
-#ifdef __BIG_ENDIAN__
-#define be64toh(x) (x)
-#else
-#define be64toh(x) bswap64(x)
-#endif
-#endif
-
-#ifdef __BIG_ENDIAN__
-#define beNtoh(x,n) (x >> ((8-n) << 3))
-#else
-#define beNtoh(x,n) be64toh(x << ((8-n) << 3))
-#endif
-
-#define UINT_TO_HOST(x, n) \
-	({ \
-		union plist_uint_ptr __up; \
-		__up.src = (n > 8) ? x + (n - 8) : x; \
-		(n >= 8 ? be64toh( get_unaligned(__up.u64ptr) ) : \
-		(n == 4 ? be32toh( get_unaligned(__up.u32ptr) ) : \
-		(n == 2 ? be16toh( get_unaligned(__up.u16ptr) ) : \
-                (n == 1 ? *__up.u8ptr : \
-		beNtoh( get_unaligned(__up.u64ptr), n) \
-		)))); \
-	})
+static void write_be(uint8_t *out, uint64_t value, int size)
+{
+    int i;
+    for (i = size - 1; i >= 0; i--) {
+        out[i] = (uint8_t)value;
+        value >>= 8;
+    }
+}
 
 #define get_needed_bytes(x) \
 		( ((uint64_t)x) < (1ULL << 8) ? 1 : \
@@ -166,33 +108,6 @@ union plist_uint_ptr
 
 #define get_real_bytes(x) (x == (float) x ? sizeof(float) : sizeof(double))
 
-#if (defined(__LITTLE_ENDIAN__) \
-     && !defined(__FLOAT_WORD_ORDER__)) \
- || (defined(__FLOAT_WORD_ORDER__) \
-     && __FLOAT_WORD_ORDER__ == __ORDER_LITTLE_ENDIAN__)
-#define float_bswap64(x) bswap64(x)
-#define float_bswap32(x) bswap32(x)
-#else
-#define float_bswap64(x) (x)
-#define float_bswap32(x) (x)
-#endif
-
-#ifndef __has_builtin
-#define __has_builtin(x) 0
-#endif
-
-#if __has_builtin(__builtin_umulll_overflow) || __GNUC__ >= 5
-#define uint64_mul_overflow(a, b, r) __builtin_umulll_overflow(a, b, (unsigned long long*)r)
-#else
-static int uint64_mul_overflow(uint64_t a, uint64_t b, uint64_t *res)
-{
-    *res = a * b;
-    return (a > UINT64_MAX / b);
-}
-#endif
-
-#define NODE_IS_ROOT(x) (((node_t*)x)->isRoot)
-
 struct bplist_data {
     const char* data;
     uint64_t size;
@@ -201,89 +116,66 @@ struct bplist_data {
     uint8_t offset_size;
     const char* offset_table;
     uint32_t level;
-    plist_t used_indexes;
+    uint32_t nodes;
+    uint32_t used_indexes[BPLIST_MAX_DEPTH];
 };
-
-#ifdef DEBUG
-static int plist_bin_debug = 0;
-#define PLIST_BIN_ERR(...) if (plist_bin_debug) { fprintf(stderr, "libplist[binparser] ERROR: " __VA_ARGS__); }
-#else
-#define PLIST_BIN_ERR(...)
-#endif
-
-void plist_bin_init(void)
-{
-    /* init binary plist stuff */
-#ifdef DEBUG
-    char *env_debug = getenv("PLIST_BIN_DEBUG");
-    if (env_debug && !strcmp(env_debug, "1")) {
-        plist_bin_debug = 1;
-    }
-#endif
-}
-
-void plist_bin_deinit(void)
-{
-    /* deinit binary plist stuff */
-}
 
 static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node_index);
 
+static plist_t new_node(plist_data_t data)
+{
+    plist_t node = node_create(NULL, data);
+    if (!node) {
+        plist_free_data(data);
+    }
+    return node;
+}
+
 static plist_t parse_uint_node(const char **bnode, uint8_t size)
 {
-    plist_data_t data = plist_new_plist_data();
+    plist_data_t data;
 
-    size = 1 << size;			// make length less misleading
-    switch (size)
-    {
-    case sizeof(uint8_t):
-    case sizeof(uint16_t):
-    case sizeof(uint32_t):
-    case sizeof(uint64_t):
-        data->length = sizeof(uint64_t);
-        break;
-    case 16:
-        data->length = size;
-        break;
-    default:
-        free(data);
-        PLIST_BIN_ERR("%s: Invalid byte size for integer node\n", __func__);
+    if (size > 4) {
         return NULL;
-    };
-
-    data->intval = UINT_TO_HOST(*bnode, size);
+    }
+    data = plist_new_plist_data();
+    if (!data) {
+        return NULL;
+    }
+    size = 1 << size;			// make length less misleading
+    data->length = size == 16 ? 16 : sizeof(uint64_t);
+    data->intval = read_be(*bnode, size);
 
     (*bnode) += size;
     data->type = PLIST_UINT;
 
-    return node_create(NULL, data);
+    return new_node(data);
 }
 
 static plist_t parse_real_node(const char **bnode, uint8_t size)
 {
-    plist_data_t data = plist_new_plist_data();
-    uint8_t buf[8];
+    plist_data_t data;
 
-    size = 1 << size;			// make length less misleading
-    switch (size)
-    {
-    case sizeof(uint32_t):
-        *(uint32_t*)buf = float_bswap32(get_unaligned((uint32_t*)*bnode));
-        data->realval = *(float *) buf;
-        break;
-    case sizeof(uint64_t):
-        *(uint64_t*)buf = float_bswap64(get_unaligned((uint64_t*)*bnode));
-        data->realval = *(double *) buf;
-        break;
-    default:
-        free(data);
-        PLIST_BIN_ERR("%s: Invalid byte size for real node\n", __func__);
+    if (size != 2 && size != 3) {
         return NULL;
+    }
+    data = plist_new_plist_data();
+    if (!data) {
+        return NULL;
+    }
+    if (size == 2) {
+        uint32_t bits = (uint32_t)read_be(*bnode, 4);
+        float value;
+        memcpy(&value, &bits, sizeof(value));
+        data->realval = value;
+    } else {
+        uint64_t bits = read_be(*bnode, 8);
+        memcpy(&data->realval, &bits, sizeof(bits));
     }
     data->type = PLIST_REAL;
     data->length = sizeof(double);
 
-    return node_create(NULL, data);
+    return new_node(data);
 }
 
 static plist_t parse_date_node(const char **bnode, uint8_t size)
@@ -291,8 +183,9 @@ static plist_t parse_date_node(const char **bnode, uint8_t size)
     plist_t node = parse_real_node(bnode, size);
     plist_data_t data = plist_get_data(node);
 
-    data->type = PLIST_DATE;
-
+    if (data) {
+        data->type = PLIST_DATE;
+    }
     return node;
 }
 
@@ -300,49 +193,47 @@ static plist_t parse_string_node(const char **bnode, uint64_t size)
 {
     plist_data_t data = plist_new_plist_data();
 
+    if (!data) {
+        return NULL;
+    }
     data->type = PLIST_STRING;
     data->strval = (char *) malloc(sizeof(char) * (size + 1));
     if (!data->strval) {
         plist_free_data(data);
-        PLIST_BIN_ERR("%s: Could not allocate %" PRIu64 " bytes\n", __func__, sizeof(char) * (size + 1));
         return NULL;
     }
     memcpy(data->strval, *bnode, size);
     data->strval[size] = '\0';
     data->length = strlen(data->strval);
 
-    return node_create(NULL, data);
+    return new_node(data);
 }
 
-static char *plist_utf16be_to_utf8(uint16_t *unistr, long len, long *items_read, long *items_written)
+/* Converts len big-endian UTF-16 code units. Unpaired surrogates are skipped. */
+static char *plist_utf16be_to_utf8(const char *unistr, uint64_t len, uint64_t *items_written)
 {
-	if (!unistr || (len <= 0)) return NULL;
+	const uint8_t *bytes = (const uint8_t *)unistr;
 	char *outbuf;
-	int p = 0;
-	long i = 0;
-
+	uint64_t p = 0;
+	uint64_t i = 0;
 	uint16_t wc;
-	uint32_t w;
+	uint32_t w = 0;
 	int read_lead_surrogate = 0;
 
-	outbuf = (char*)malloc(4*(len+1));
+	if (len >= SIZE_MAX / 4) {
+		return NULL;
+	}
+	outbuf = (char*)malloc((size_t)(4*(len+1)));
 	if (!outbuf) {
-		PLIST_BIN_ERR("%s: Could not allocate %" PRIu64 " bytes\n", __func__, (uint64_t)(4*(len+1)));
 		return NULL;
 	}
 
 	while (i < len) {
-		wc = be16toh(get_unaligned(unistr + i));
+		wc = (uint16_t)((bytes[2*i] << 8) | bytes[2*i+1]);
 		i++;
 		if (wc >= 0xD800 && wc <= 0xDBFF) {
-			if (!read_lead_surrogate) {
-				read_lead_surrogate = 1;
-				w = 0x010000 + ((wc & 0x3FF) << 10);
-			} else {
-				// This is invalid, the next 16 bit char should be a trail surrogate. 
-				// Handling error by skipping.
-				read_lead_surrogate = 0;
-			}
+			read_lead_surrogate = 1;
+			w = 0x010000 + ((wc & 0x3FF) << 10);
 		} else if (wc >= 0xDC00 && wc <= 0xDFFF) {
 			if (read_lead_surrogate) {
 				read_lead_surrogate = 0;
@@ -351,27 +242,22 @@ static char *plist_utf16be_to_utf8(uint16_t *unistr, long len, long *items_read,
 				outbuf[p++] = (char)(0x80 + ((w >> 12) & 0x3F));
 				outbuf[p++] = (char)(0x80 + ((w >> 6) & 0x3F));
 				outbuf[p++] = (char)(0x80 + (w & 0x3F));
-			} else {
-				// This is invalid.  A trail surrogate should always follow a lead surrogate.
-				// Handling error by skipping
 			}
-		} else if (wc >= 0x800) {
-			outbuf[p++] = (char)(0xE0 + ((wc >> 12) & 0xF));
-			outbuf[p++] = (char)(0x80 + ((wc >> 6) & 0x3F));
-			outbuf[p++] = (char)(0x80 + (wc & 0x3F));
-		} else if (wc >= 0x80) {
-			outbuf[p++] = (char)(0xC0 + ((wc >> 6) & 0x1F));
-			outbuf[p++] = (char)(0x80 + (wc & 0x3F));
 		} else {
-			outbuf[p++] = (char)(wc & 0x7F);
+			read_lead_surrogate = 0;
+			if (wc >= 0x800) {
+				outbuf[p++] = (char)(0xE0 + ((wc >> 12) & 0xF));
+				outbuf[p++] = (char)(0x80 + ((wc >> 6) & 0x3F));
+				outbuf[p++] = (char)(0x80 + (wc & 0x3F));
+			} else if (wc >= 0x80) {
+				outbuf[p++] = (char)(0xC0 + ((wc >> 6) & 0x1F));
+				outbuf[p++] = (char)(0x80 + (wc & 0x3F));
+			} else {
+				outbuf[p++] = (char)(wc & 0x7F);
+			}
 		}
 	}
-	if (items_read) {
-		*items_read = i;
-	}
-	if (items_written) {
-		*items_written = p;
-	}
+	*items_written = p;
 	outbuf[p] = 0;
 
 	return outbuf;
@@ -380,94 +266,89 @@ static char *plist_utf16be_to_utf8(uint16_t *unistr, long len, long *items_read,
 static plist_t parse_unicode_node(const char **bnode, uint64_t size)
 {
     plist_data_t data = plist_new_plist_data();
-    char *tmpstr = NULL;
-    long items_read = 0;
-    long items_written = 0;
+    uint64_t items_written = 0;
 
+    if (!data) {
+        return NULL;
+    }
     data->type = PLIST_STRING;
-
-    tmpstr = plist_utf16be_to_utf8((uint16_t*)(*bnode), size, &items_read, &items_written);
-    if (!tmpstr) {
+    data->strval = plist_utf16be_to_utf8(*bnode, size, &items_written);
+    if (!data->strval) {
         plist_free_data(data);
         return NULL;
     }
-    tmpstr[items_written] = '\0';
-
-    data->type = PLIST_STRING;
-    data->strval = realloc(tmpstr, items_written+1);
-    if (!data->strval)
-        data->strval = tmpstr;
-    data->length = items_written;
-    return node_create(NULL, data);
+    /* A string value ends at its first NUL for every getter. */
+    data->length = strlen(data->strval);
+    return new_node(data);
 }
 
 static plist_t parse_data_node(const char **bnode, uint64_t size)
 {
     plist_data_t data = plist_new_plist_data();
 
-    data->type = PLIST_DATA;
-    data->length = size;
-    data->buff = (uint8_t *) malloc(sizeof(uint8_t) * size);
-    if (!data->strval) {
-        plist_free_data(data);
-        PLIST_BIN_ERR("%s: Could not allocate %" PRIu64 " bytes\n", __func__, sizeof(uint8_t) * size);
+    if (!data) {
         return NULL;
     }
-    memcpy(data->buff, *bnode, sizeof(uint8_t) * size);
+    data->type = PLIST_DATA;
+    data->length = size;
+    data->buff = (uint8_t *) malloc(size ? (size_t)size : 1);
+    if (!data->buff) {
+        plist_free_data(data);
+        return NULL;
+    }
+    memcpy(data->buff, *bnode, (size_t)size);
 
-    return node_create(NULL, data);
+    return new_node(data);
 }
 
 static plist_t parse_dict_node(struct bplist_data *bplist, const char** bnode, uint64_t size)
 {
     uint64_t j;
-    uint64_t str_i = 0, str_j = 0;
     uint64_t index1, index2;
-    plist_data_t data = plist_new_plist_data();
+    plist_data_t data;
     const char *index1_ptr = NULL;
     const char *index2_ptr = NULL;
+    plist_t node;
 
+    /* All key and value references must lie inside the object area. */
+    if (size > (uint64_t)(bplist->offset_table - *bnode) / ((uint64_t)bplist->ref_size * 2)) {
+        return NULL;
+    }
+    data = plist_new_plist_data();
+    if (!data) {
+        return NULL;
+    }
     data->type = PLIST_DICT;
     data->length = size;
 
-    plist_t node = node_create(NULL, data);
+    node = new_node(data);
+    if (!node) {
+        return NULL;
+    }
 
-    for (j = 0; j < data->length; j++) {
-        str_i = j * bplist->ref_size;
-        str_j = (j + size) * bplist->ref_size;
-        index1_ptr = (*bnode) + str_i;
-        index2_ptr = (*bnode) + str_j;
+    for (j = 0; j < size; j++) {
+        plist_t key;
+        plist_t val;
 
-        if ((index1_ptr < bplist->data || index1_ptr + bplist->ref_size > bplist->offset_table) ||
-            (index2_ptr < bplist->data || index2_ptr + bplist->ref_size > bplist->offset_table)) {
+        index1_ptr = (*bnode) + j * bplist->ref_size;
+        index2_ptr = (*bnode) + (j + size) * bplist->ref_size;
+
+        index1 = read_be(index1_ptr, bplist->ref_size);
+        index2 = read_be(index2_ptr, bplist->ref_size);
+
+        if (index1 >= bplist->num_objects || index2 >= bplist->num_objects) {
             plist_free(node);
-            PLIST_BIN_ERR("%s: dict entry %" PRIu64 " is outside of valid range\n", __func__, j);
-            return NULL;
-        }
-
-        index1 = UINT_TO_HOST(index1_ptr, bplist->ref_size);
-        index2 = UINT_TO_HOST(index2_ptr, bplist->ref_size);
-
-        if (index1 >= bplist->num_objects) {
-            plist_free(node);
-            PLIST_BIN_ERR("%s: dict entry %" PRIu64 ": key index (%" PRIu64 ") must be smaller than the number of objects (%" PRIu64 ")\n", __func__, j, index1, bplist->num_objects);
-            return NULL;
-        }
-        if (index2 >= bplist->num_objects) {
-            plist_free(node);
-            PLIST_BIN_ERR("%s: dict entry %" PRIu64 ": value index (%" PRIu64 ") must be smaller than the number of objects (%" PRIu64 ")\n", __func__, j, index1, bplist->num_objects);
             return NULL;
         }
 
         /* process key node */
-        plist_t key = parse_bin_node_at_index(bplist, index1);
+        key = parse_bin_node_at_index(bplist, (uint32_t)index1);
         if (!key) {
             plist_free(node);
             return NULL;
         }
 
-        if (plist_get_data(key)->type != PLIST_STRING) {
-            PLIST_BIN_ERR("%s: dict entry %" PRIu64 ": invalid node type for key\n", __func__, j);
+        if (plist_get_data(key)->type != PLIST_STRING || !plist_get_data(key)->strval) {
             plist_free(key);
             plist_free(node);
             return NULL;
@@ -475,23 +356,26 @@ static plist_t parse_dict_node(struct bplist_data *bplist, const char** bnode, u
 
         /* enforce key type */
         plist_get_data(key)->type = PLIST_KEY;
-        if (!plist_get_data(key)->strval) {
-            PLIST_BIN_ERR("%s: dict entry %" PRIu64 ": key must not be NULL\n", __func__, j);
-            plist_free(key);
-            plist_free(node);
-            return NULL;
-        }
 
         /* process value node */
-        plist_t val = parse_bin_node_at_index(bplist, index2);
+        val = parse_bin_node_at_index(bplist, (uint32_t)index2);
         if (!val) {
             plist_free(key);
             plist_free(node);
             return NULL;
         }
 
-        node_attach(node, key);
-        node_attach(node, val);
+        if (node_attach(node, key) < 0) {
+            plist_free(key);
+            plist_free(val);
+            plist_free(node);
+            return NULL;
+        }
+        if (node_attach(node, val) < 0) {
+            plist_free(val);
+            plist_free(node);
+            return NULL;
+        }
     }
 
     return node;
@@ -500,42 +384,47 @@ static plist_t parse_dict_node(struct bplist_data *bplist, const char** bnode, u
 static plist_t parse_array_node(struct bplist_data *bplist, const char** bnode, uint64_t size)
 {
     uint64_t j;
-    uint64_t str_j = 0;
     uint64_t index1;
-    plist_data_t data = plist_new_plist_data();
-    const char *index1_ptr = NULL;
+    plist_data_t data;
+    plist_t node;
 
+    if (size > (uint64_t)(bplist->offset_table - *bnode) / bplist->ref_size) {
+        return NULL;
+    }
+    data = plist_new_plist_data();
+    if (!data) {
+        return NULL;
+    }
     data->type = PLIST_ARRAY;
     data->length = size;
 
-    plist_t node = node_create(NULL, data);
+    node = new_node(data);
+    if (!node) {
+        return NULL;
+    }
 
-    for (j = 0; j < data->length; j++) {
-        str_j = j * bplist->ref_size;
-        index1_ptr = (*bnode) + str_j;
+    for (j = 0; j < size; j++) {
+        plist_t val;
 
-        if (index1_ptr < bplist->data || index1_ptr + bplist->ref_size > bplist->offset_table) {
-            plist_free(node);
-            PLIST_BIN_ERR("%s: array item %" PRIu64 " is outside of valid range\n", __func__, j);
-            return NULL;
-        }
-
-        index1 = UINT_TO_HOST(index1_ptr, bplist->ref_size);
+        index1 = read_be((*bnode) + j * bplist->ref_size, bplist->ref_size);
 
         if (index1 >= bplist->num_objects) {
             plist_free(node);
-            PLIST_BIN_ERR("%s: array item %" PRIu64 " object index (%" PRIu64 ") must be smaller than the number of objects (%" PRIu64 ")\n", __func__, j, index1, bplist->num_objects);
             return NULL;
         }
 
         /* process value node */
-        plist_t val = parse_bin_node_at_index(bplist, index1);
+        val = parse_bin_node_at_index(bplist, (uint32_t)index1);
         if (!val) {
             plist_free(node);
             return NULL;
         }
 
-        node_attach(node, val);
+        if (node_attach(node, val) < 0) {
+            plist_free(val);
+            plist_free(node);
+            return NULL;
+        }
     }
 
     return node;
@@ -544,10 +433,13 @@ static plist_t parse_array_node(struct bplist_data *bplist, const char** bnode, 
 static plist_t parse_uid_node(const char **bnode, uint8_t size)
 {
     plist_data_t data = plist_new_plist_data();
+
+    if (!data) {
+        return NULL;
+    }
     size = size + 1;
-    data->intval = UINT_TO_HOST(*bnode, size);
+    data->intval = read_be(*bnode, size);
     if (data->intval > UINT32_MAX) {
-        PLIST_BIN_ERR("%s: value %" PRIu64 " too large for UID node (must be <= %u)\n", __func__, (uint64_t)data->intval, UINT32_MAX);
         free(data);
         return NULL;
     }
@@ -556,15 +448,28 @@ static plist_t parse_uid_node(const char **bnode, uint8_t size)
     data->type = PLIST_UID;
     data->length = sizeof(uint64_t);
 
-    return node_create(NULL, data);
+    return new_node(data);
+}
+
+static plist_t parse_bool_node(char value)
+{
+    plist_data_t data = plist_new_plist_data();
+
+    if (!data) {
+        return NULL;
+    }
+    data->type = PLIST_BOOLEAN;
+    data->boolval = value;
+    data->length = 1;
+    return new_node(data);
 }
 
 static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
 {
     uint16_t type = 0;
     uint64_t size = 0;
-    uint64_t pobject = 0;
-    uint64_t poffset_table = (uint64_t)(uintptr_t)bplist->offset_table;
+    /* Bytes between the current position and the end of the object area. */
+    uint64_t available;
 
     if (!object)
         return NULL;
@@ -582,18 +487,17 @@ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
         case BPLIST_SET:
         case BPLIST_DICT:
         {
-            uint16_t next_size = **object & BPLIST_FILL;
-            if ((**object & BPLIST_MASK) != BPLIST_UINT) {
-                PLIST_BIN_ERR("%s: invalid size node type for node type 0x%02x: found 0x%02x, expected 0x%02x\n", __func__, type, **object & BPLIST_MASK, BPLIST_UINT);
+            uint16_t next_size;
+            if (*object >= bplist->offset_table || (**object & BPLIST_MASK) != BPLIST_UINT) {
                 return NULL;
             }
+            next_size = **object & BPLIST_FILL;
             (*object)++;
-            next_size = 1 << next_size;
-            if (*object + next_size > bplist->offset_table) {
-                PLIST_BIN_ERR("%s: size node data bytes for node type 0x%02x point outside of valid range\n", __func__, type);
+            if (next_size > 3 || (uint64_t)(bplist->offset_table - *object) < (1ULL << next_size)) {
                 return NULL;
             }
-            size = UINT_TO_HOST(*object, next_size);
+            next_size = 1 << next_size;
+            size = read_be(*object, next_size);
             (*object) += next_size;
             break;
         }
@@ -602,7 +506,7 @@ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
         }
     }
 
-    pobject = (uint64_t)(uintptr_t)*object;
+    available = (uint64_t)(bplist->offset_table - *object);
 
     switch (type)
     {
@@ -612,22 +516,10 @@ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
         {
 
         case BPLIST_TRUE:
-        {
-            plist_data_t data = plist_new_plist_data();
-            data->type = PLIST_BOOLEAN;
-            data->boolval = TRUE;
-            data->length = 1;
-            return node_create(NULL, data);
-        }
+            return parse_bool_node(TRUE);
 
         case BPLIST_FALSE:
-        {
-            plist_data_t data = plist_new_plist_data();
-            data->type = PLIST_BOOLEAN;
-            data->boolval = FALSE;
-            data->length = 1;
-            return node_create(NULL, data);
-        }
+            return parse_bool_node(FALSE);
 
         case BPLIST_NULL:
         default:
@@ -635,132 +527,91 @@ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
         }
 
     case BPLIST_UINT:
-        if (pobject + (uint64_t)(1 << size) > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_UINT data bytes point outside of valid range\n", __func__);
+        if (size > 4 || (1ULL << size) > available) {
             return NULL;
         }
-        return parse_uint_node(object, size);
+        return parse_uint_node(object, (uint8_t)size);
 
     case BPLIST_REAL:
-        if (pobject + (uint64_t)(1 << size) > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_REAL data bytes point outside of valid range\n", __func__);
+        if (size > 3 || (1ULL << size) > available) {
             return NULL;
         }
-        return parse_real_node(object, size);
+        return parse_real_node(object, (uint8_t)size);
 
     case BPLIST_DATE:
-        if (3 != size) {
-            PLIST_BIN_ERR("%s: invalid data size for BPLIST_DATE node\n", __func__);
+        if (3 != size || 8 > available) {
             return NULL;
         }
-        if (pobject + (uint64_t)(1 << size) > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_DATE data bytes point outside of valid range\n", __func__);
-            return NULL;
-        }
-        return parse_date_node(object, size);
+        return parse_date_node(object, (uint8_t)size);
 
     case BPLIST_DATA:
-        if (pobject + size < pobject || pobject + size > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_DATA data bytes point outside of valid range\n", __func__);
+        if (size > available) {
             return NULL;
         }
         return parse_data_node(object, size);
 
     case BPLIST_STRING:
-        if (pobject + size < pobject || pobject + size > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_STRING data bytes point outside of valid range\n", __func__);
+        if (size > available) {
             return NULL;
         }
         return parse_string_node(object, size);
 
     case BPLIST_UNICODE:
-        if (size*2 < size) {
-            PLIST_BIN_ERR("%s: Integer overflow when calculating BPLIST_UNICODE data size.\n", __func__);
-            return NULL;
-        }
-        if (pobject + size*2 < pobject || pobject + size*2 > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_UNICODE data bytes point outside of valid range\n", __func__);
+        if (size > available / 2) {
             return NULL;
         }
         return parse_unicode_node(object, size);
 
     case BPLIST_SET:
     case BPLIST_ARRAY:
-        if (pobject + size < pobject || pobject + size > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_ARRAY data bytes point outside of valid range\n", __func__);
-            return NULL;
-        }
         return parse_array_node(bplist, object, size);
 
     case BPLIST_UID:
-        if (pobject + size+1 > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_UID data bytes point outside of valid range\n", __func__);
+        if (size + 1 > available) {
             return NULL;
         }
-        return parse_uid_node(object, size);
+        return parse_uid_node(object, (uint8_t)size);
 
     case BPLIST_DICT:
-        if (pobject + size < pobject || pobject + size > poffset_table) {
-            PLIST_BIN_ERR("%s: BPLIST_DICT data bytes point outside of valid range\n", __func__);
-            return NULL;
-        }
         return parse_dict_node(bplist, object, size);
 
     default:
-        PLIST_BIN_ERR("%s: unexpected node type 0x%02x\n", __func__, type);
         return NULL;
     }
-    return NULL;
 }
 
 static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node_index)
 {
-    int i = 0;
+    uint32_t i;
+    uint64_t offset;
     const char* ptr = NULL;
     plist_t plist = NULL;
-    const char* idx_ptr = NULL;
 
     if (node_index >= bplist->num_objects) {
-        PLIST_BIN_ERR("node index (%u) must be smaller than the number of objects (%" PRIu64 ")\n", node_index, bplist->num_objects);
+        return NULL;
+    }
+    if (bplist->level >= BPLIST_MAX_DEPTH || bplist->nodes >= BPLIST_MAX_NODES) {
         return NULL;
     }
 
-    idx_ptr = bplist->offset_table + node_index * bplist->offset_size;
-    if (idx_ptr < bplist->offset_table ||
-        idx_ptr >= bplist->offset_table + bplist->num_objects * bplist->offset_size) {
-        PLIST_BIN_ERR("node index %u points outside of valid range\n", node_index);
-        return NULL;
-    }
-
-    ptr = bplist->data + UINT_TO_HOST(idx_ptr, bplist->offset_size);
+    offset = read_be(bplist->offset_table + (uint64_t)node_index * bplist->offset_size, bplist->offset_size);
     /* make sure the node offset is in a sane range */
-    if ((ptr < bplist->data) || (ptr >= bplist->offset_table)) {
-        PLIST_BIN_ERR("offset for node index %u points outside of valid range\n", node_index);
+    if (offset < BPLIST_MAGIC_SIZE + BPLIST_VERSION_SIZE ||
+        offset >= (uint64_t)(bplist->offset_table - bplist->data)) {
         return NULL;
     }
+    ptr = bplist->data + offset;
 
-    /* store node_index for current recursion level */
-    if (plist_array_get_size(bplist->used_indexes) < bplist->level+1) {
-        while (plist_array_get_size(bplist->used_indexes) < bplist->level+1) {
-            plist_array_append_item(bplist->used_indexes, plist_new_uint(node_index));
-        }
-    } else {
-        plist_array_set_item(bplist->used_indexes, plist_new_uint(node_index), bplist->level);
-    }
-
-    /* recursion check */
-    if (bplist->level > 0) {
-        for (i = bplist->level-1; i >= 0; i--) {
-            plist_t node_i = plist_array_get_item(bplist->used_indexes, i);
-            plist_t node_level = plist_array_get_item(bplist->used_indexes, bplist->level);
-            if (plist_compare_node_value(node_i, node_level)) {
-                PLIST_BIN_ERR("recursion detected in binary plist\n");
-                return NULL;
-            }
+    /* an object that contains itself, directly or not, would never end */
+    for (i = 0; i < bplist->level; i++) {
+        if (bplist->used_indexes[i] == node_index) {
+            return NULL;
         }
     }
+    bplist->used_indexes[bplist->level] = node_index;
 
     /* finally parse node */
+    bplist->nodes++;
     bplist->level++;
     plist = parse_bin_node(bplist, &ptr);
     bplist->level--;
@@ -769,97 +620,66 @@ static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node
 
 PLIST_API void plist_from_bin(const char *plist_bin, uint32_t length, plist_t * plist)
 {
-    bplist_trailer_t *trailer = NULL;
+    const char *trailer;
     uint8_t offset_size = 0;
     uint8_t ref_size = 0;
     uint64_t num_objects = 0;
     uint64_t root_object = 0;
-    const char *offset_table = NULL;
-    uint64_t offset_table_size = 0;
-    const char *start_data = NULL;
-    const char *end_data = NULL;
+    uint64_t offset_table_offset = 0;
+    uint64_t trailer_offset;
+    struct bplist_data bplist;
+
+    if (!plist) {
+        return;
+    }
+    *plist = NULL;
 
     //first check we have enough data
-    if (!(length >= BPLIST_MAGIC_SIZE + BPLIST_VERSION_SIZE + sizeof(bplist_trailer_t))) {
-        PLIST_BIN_ERR("plist data is to small to hold a binary plist\n");
+    if (!plist_bin || length < BPLIST_MAGIC_SIZE + BPLIST_VERSION_SIZE + BPLIST_TRAILER_SIZE) {
         return;
     }
     //check that plist_bin in actually a plist
     if (memcmp(plist_bin, BPLIST_MAGIC, BPLIST_MAGIC_SIZE) != 0) {
-        PLIST_BIN_ERR("bplist magic mismatch\n");
         return;
     }
     //check for known version
     if (memcmp(plist_bin + BPLIST_MAGIC_SIZE, BPLIST_VERSION, BPLIST_VERSION_SIZE) != 0) {
-        PLIST_BIN_ERR("unsupported binary plist version '%.2s\n", plist_bin+BPLIST_MAGIC_SIZE);
         return;
     }
-
-    start_data = plist_bin + BPLIST_MAGIC_SIZE + BPLIST_VERSION_SIZE;
-    end_data = plist_bin + length - sizeof(bplist_trailer_t);
 
     //now parse trailer
-    trailer = (bplist_trailer_t*)end_data;
+    trailer_offset = (uint64_t)length - BPLIST_TRAILER_SIZE;
+    trailer = plist_bin + trailer_offset;
 
-    offset_size = trailer->offset_size;
-    ref_size = trailer->ref_size;
-    num_objects = be64toh(trailer->num_objects);
-    root_object = be64toh(trailer->root_object_index);
-    offset_table = (char *)(plist_bin + be64toh(trailer->offset_table_offset));
+    offset_size = (uint8_t)trailer[6];
+    ref_size = (uint8_t)trailer[7];
+    num_objects = read_be(trailer + 8, 8);
+    root_object = read_be(trailer + 16, 8);
+    offset_table_offset = read_be(trailer + 24, 8);
 
-    if (num_objects == 0) {
-        PLIST_BIN_ERR("number of objects must be larger than 0\n");
+    if (num_objects == 0 || root_object >= num_objects) {
+        return;
+    }
+    if (offset_size == 0 || offset_size > 8 || ref_size == 0 || ref_size > 8) {
+        return;
+    }
+    if (offset_table_offset < BPLIST_MAGIC_SIZE + BPLIST_VERSION_SIZE || offset_table_offset >= trailer_offset) {
+        return;
+    }
+    /* the whole offset table must fit in front of the trailer */
+    if (num_objects > (trailer_offset - offset_table_offset) / offset_size) {
         return;
     }
 
-    if (offset_size == 0) {
-        PLIST_BIN_ERR("offset size in trailer must be larger than 0\n");
-        return;
-    }
-
-    if (ref_size == 0) {
-        PLIST_BIN_ERR("object reference size in trailer must be larger than 0\n");
-        return;
-    }
-
-    if (root_object >= num_objects) {
-        PLIST_BIN_ERR("root object index (%" PRIu64 ") must be smaller than number of objects (%" PRIu64 ")\n", root_object, num_objects);
-        return;
-    }
-
-    if (offset_table < start_data || offset_table >= end_data) {
-        PLIST_BIN_ERR("offset table offset points outside of valid range\n");
-        return;
-    }
-
-    if (uint64_mul_overflow(num_objects, offset_size, &offset_table_size)) {
-        PLIST_BIN_ERR("integer overflow when calculating offset table size\n");
-        return;
-    }
-
-    if ((offset_table + offset_table_size < offset_table) || (offset_table + offset_table_size > end_data)) {
-        PLIST_BIN_ERR("offset table points outside of valid range\n");
-        return;
-    }
-
-    struct bplist_data bplist;
+    memset(&bplist, 0, sizeof(bplist));
     bplist.data = plist_bin;
     bplist.size = length;
     bplist.num_objects = num_objects;
     bplist.ref_size = ref_size;
     bplist.offset_size = offset_size;
-    bplist.offset_table = offset_table;
-    bplist.level = 0;
-    bplist.used_indexes = plist_new_array();
+    bplist.offset_table = plist_bin + offset_table_offset;
 
-    if (!bplist.used_indexes) {
-        PLIST_BIN_ERR("failed to create array to hold used node indexes. Out of memory?\n");
-        return;
-    }
-
-    *plist = parse_bin_node_at_index(&bplist, root_object);
-
-    plist_free(bplist.used_indexes);
+    *plist = parse_bin_node_at_index(&bplist, (uint32_t)root_object);
 }
 
 static unsigned int plist_data_hash(const void* key)
@@ -885,7 +705,7 @@ static unsigned int plist_data_hash(const void* key)
     case PLIST_KEY:
     case PLIST_STRING:
         buff = data->strval;
-        size = data->length;
+        size = (unsigned int)data->length;
         break;
     case PLIST_DATA:
     case PLIST_ARRAY:
@@ -912,6 +732,7 @@ struct serialize_s
 {
     ptrarray_t* objects;
     hashtable_t* ref_table;
+    int failed;
 };
 
 static void serialize_plist(node_t* node, void* data)
@@ -919,6 +740,7 @@ static void serialize_plist(node_t* node, void* data)
     uint64_t *index_val = NULL;
     struct serialize_s *ser = (struct serialize_s *) data;
     uint64_t current_index = ser->objects->len;
+    node_t *ch;
 
     //first check that node is not yet in objects
     void* val = hash_table_lookup(ser->ref_table, node);
@@ -929,23 +751,39 @@ static void serialize_plist(node_t* node, void* data)
     }
     //insert new ref
     index_val = (uint64_t *) malloc(sizeof(uint64_t));
-    assert(index_val != NULL);
+    if (!index_val) {
+        ser->failed = 1;
+        return;
+    }
     *index_val = current_index;
     hash_table_insert(ser->ref_table, node, index_val);
+    if (hash_table_lookup(ser->ref_table, node) != index_val) {
+        free(index_val);
+        ser->failed = 1;
+        return;
+    }
 
     //now append current node to object array
     ptr_array_add(ser->objects, node);
+    if (ser->objects->len != current_index + 1) {
+        ser->failed = 1;
+        return;
+    }
 
     //now recurse on children
-    node_t *ch;
     for (ch = node_first_child(node); ch; ch = node_next_sibling(ch)) {
         serialize_plist(ch, data);
     }
-
-    return;
 }
 
 #define Log2(x) (x == 8 ? 3 : (x == 4 ? 2 : (x == 2 ? 1 : 0)))
+
+static void append_be(bytearray_t * bplist, uint64_t val, int size)
+{
+    uint8_t buff[8];
+    write_be(buff, val, size);
+    byte_array_append(bplist, buff, size);
+}
 
 static void write_int(bytearray_t * bplist, uint64_t val)
 {
@@ -956,42 +794,45 @@ static void write_int(bytearray_t * bplist, uint64_t val)
         size++;
     sz = BPLIST_UINT | Log2(size);
 
-    val = be64toh(val);
     byte_array_append(bplist, &sz, 1);
-    byte_array_append(bplist, (uint8_t*)&val + (8-size), size);
+    append_be(bplist, val, size);
 }
 
 static void write_uint(bytearray_t * bplist, uint64_t val)
 {
     uint8_t sz = BPLIST_UINT | 4;
-    uint64_t zero = 0;
 
-    val = be64toh(val);
     byte_array_append(bplist, &sz, 1);
-    byte_array_append(bplist, &zero, sizeof(uint64_t));
-    byte_array_append(bplist, &val, sizeof(uint64_t));
+    append_be(bplist, 0, 8);
+    append_be(bplist, val, 8);
 }
 
 static void write_real(bytearray_t * bplist, double val)
 {
     int size = get_real_bytes(val);	//cheat to know used space
-    uint8_t buff[16];
-    buff[7] = BPLIST_REAL | Log2(size);
+    uint8_t marker = BPLIST_REAL | Log2(size);
+
+    byte_array_append(bplist, &marker, 1);
     if (size == sizeof(float)) {
         float floatval = (float)val;
-        *(uint32_t*)(buff+8) = float_bswap32(*(uint32_t*)&floatval);
+        uint32_t bits;
+        memcpy(&bits, &floatval, sizeof(bits));
+        append_be(bplist, bits, 4);
     } else {
-        *(uint64_t*)(buff+8) = float_bswap64(*(uint64_t*)&val);
+        uint64_t bits;
+        memcpy(&bits, &val, sizeof(bits));
+        append_be(bplist, bits, 8);
     }
-    byte_array_append(bplist, buff+7, size+1);
 }
 
 static void write_date(bytearray_t * bplist, double val)
 {
-    uint8_t buff[16];
-    buff[7] = BPLIST_DATE | 3;
-    *(uint64_t*)(buff+8) = float_bswap64(*(uint64_t*)&val);
-    byte_array_append(bplist, buff+7, 9);
+    uint8_t marker = BPLIST_DATE | 3;
+    uint64_t bits;
+
+    memcpy(&bits, &val, sizeof(bits));
+    byte_array_append(bplist, &marker, 1);
+    append_be(bplist, bits, 8);
 }
 
 static void write_raw_data(bytearray_t * bplist, uint8_t mark, uint8_t * val, uint64_t size)
@@ -1015,10 +856,11 @@ static void write_string(bytearray_t * bplist, char *val, uint64_t size)
     write_raw_data(bplist, BPLIST_STRING, (uint8_t *) val, size);
 }
 
-static uint16_t *plist_utf8_to_utf16be(char *unistr, long size, long *items_read, long *items_written)
+/* Returns big-endian UTF-16 as bytes; items_written counts code units. */
+static uint8_t *plist_utf8_to_utf16be(char *unistr, long size, long *items_written)
 {
-	uint16_t *outbuf;
-	int p = 0;
+	uint8_t *outbuf;
+	long p = 0;
 	long i = 0;
 
 	unsigned char c0;
@@ -1028,9 +870,9 @@ static uint16_t *plist_utf8_to_utf16be(char *unistr, long size, long *items_read
 
 	uint32_t w;
 
-	outbuf = (uint16_t*)malloc(((size*2)+1)*sizeof(uint16_t));
+	outbuf = (uint8_t*)malloc(((size*2)+1)*sizeof(uint16_t));
 	if (!outbuf) {
-		PLIST_BIN_ERR("%s: Could not allocate %" PRIu64 " bytes\n", __func__, (uint64_t)((size*2)+1)*sizeof(uint16_t));
+		*items_written = 0;
 		return NULL;
 	}
 
@@ -1042,47 +884,49 @@ static uint16_t *plist_utf8_to_utf16be(char *unistr, long size, long *items_read
 		if ((c0 >= 0xF0) && (i < size-3) && (c1 >= 0x80) && (c2 >= 0x80) && (c3 >= 0x80)) {
 			// 4 byte sequence.  Need to generate UTF-16 surrogate pair
 			w = ((((c0 & 7) << 18) + ((c1 & 0x3F) << 12) + ((c2 & 0x3F) << 6) + (c3 & 0x3F)) & 0x1FFFFF) - 0x010000;
-			outbuf[p++] = be16toh(0xD800 + (w >> 10));
-			outbuf[p++] = be16toh(0xDC00 + (w & 0x3FF));
+			write_be(outbuf + 2*p, 0xD800 + (w >> 10), 2);
+			p++;
+			write_be(outbuf + 2*p, 0xDC00 + (w & 0x3FF), 2);
+			p++;
 			i+=4;
 		} else if ((c0 >= 0xE0) && (i < size-2) && (c1 >= 0x80) && (c2 >= 0x80)) {
 			// 3 byte sequence
-			outbuf[p++] = be16toh(((c2 & 0x3F) + ((c1 & 3) << 6)) + (((c1 >> 2) & 15) << 8) + ((c0 & 15) << 12));
+			write_be(outbuf + 2*p, ((c2 & 0x3F) + ((c1 & 3) << 6)) + (((c1 >> 2) & 15) << 8) + ((c0 & 15) << 12), 2);
+			p++;
 			i+=3;
 		} else if ((c0 >= 0xC0) && (i < size-1) && (c1 >= 0x80)) {
 			// 2 byte sequence
-			outbuf[p++] = be16toh(((c1 & 0x3F) + ((c0 & 3) << 6)) + (((c0 >> 2) & 7) << 8));
+			write_be(outbuf + 2*p, ((c1 & 0x3F) + ((c0 & 3) << 6)) + (((c0 >> 2) & 7) << 8), 2);
+			p++;
 			i+=2;
 		} else if (c0 < 0x80) {
 			// 1 byte sequence
-			outbuf[p++] = be16toh(c0);
+			write_be(outbuf + 2*p, c0, 2);
+			p++;
 			i+=1;
 		} else {
 			// invalid character
-			PLIST_BIN_ERR("%s: invalid utf8 sequence in string at index %lu\n", __func__, i);
 			break;
 		}
 	}
-	if (items_read) {
-		*items_read = i;
-	}
-	if (items_written) {
-		*items_written = p;
-	}
-	outbuf[p] = 0;
+	*items_written = p;
 
 	return outbuf;
 }
 
 static void write_unicode(bytearray_t * bplist, char *val, uint64_t size)
 {
-    long items_read = 0;
     long items_written = 0;
-    uint16_t *unicodestr = NULL;
+    uint8_t *unicodestr = plist_utf8_to_utf16be(val, (long)size, &items_written);
 
-    unicodestr = plist_utf8_to_utf16be(val, size, &items_read, &items_written);
-    write_raw_data(bplist, BPLIST_UNICODE, (uint8_t*)unicodestr, items_written);
+    write_raw_data(bplist, BPLIST_UNICODE, unicodestr, items_written);
     free(unicodestr);
+}
+
+static void write_reference(bytearray_t * bplist, hashtable_t* ref_table, node_t* node, uint8_t ref_size)
+{
+    const uint64_t *index = (const uint64_t *) hash_table_lookup(ref_table, node);
+    append_be(bplist, index ? *index : 0, ref_size);
 }
 
 static void write_array(bytearray_t * bplist, node_t* node, hashtable_t* ref_table, uint8_t ref_size)
@@ -1098,9 +942,7 @@ static void write_array(bytearray_t * bplist, node_t* node, hashtable_t* ref_tab
     }
 
     for (i = 0, cur = node_first_child(node); cur && i < size; cur = node_next_sibling(cur), i++) {
-        uint64_t idx = *(uint64_t *) (hash_table_lookup(ref_table, cur));
-        idx = be64toh(idx);
-        byte_array_append(bplist, (uint8_t*)&idx + (sizeof(uint64_t) - ref_size), ref_size);
+        write_reference(bplist, ref_table, cur, ref_size);
     }
 }
 
@@ -1117,45 +959,41 @@ static void write_dict(bytearray_t * bplist, node_t* node, hashtable_t* ref_tabl
     }
 
     for (i = 0, cur = node_first_child(node); cur && i < size; cur = node_next_sibling(node_next_sibling(cur)), i++) {
-        uint64_t idx1 = *(uint64_t *) (hash_table_lookup(ref_table, cur));
-        idx1 = be64toh(idx1);
-        byte_array_append(bplist, (uint8_t*)&idx1 + (sizeof(uint64_t) - ref_size), ref_size);
+        write_reference(bplist, ref_table, cur, ref_size);
     }
 
     for (i = 0, cur = node_first_child(node); cur && i < size; cur = node_next_sibling(node_next_sibling(cur)), i++) {
-        uint64_t idx2 = *(uint64_t *) (hash_table_lookup(ref_table, cur->next));
-        idx2 = be64toh(idx2);
-        byte_array_append(bplist, (uint8_t*)&idx2 + (sizeof(uint64_t) - ref_size), ref_size);
+        write_reference(bplist, ref_table, cur->next, ref_size);
     }
 }
 
 static void write_uid(bytearray_t * bplist, uint64_t val)
 {
-    val = (uint32_t)val;
-    int size = get_needed_bytes(val);
+    int size;
     uint8_t sz;
+
+    val = (uint32_t)val;
+    size = get_needed_bytes(val);
     //do not write 3bytes int node
     if (size == 3)
         size++;
     sz = BPLIST_UID | (size-1); // yes, this is what Apple does...
 
-    val = be64toh(val);
     byte_array_append(bplist, &sz, 1);
-    byte_array_append(bplist, (uint8_t*)&val + (8-size), size);
+    append_be(bplist, val, size);
 }
 
-static int is_ascii_string(char* s, int len)
+static int is_ascii_string(char* s, uint64_t len)
 {
-  int ret = 1, i = 0;
+  uint64_t i;
   for(i = 0; i < len; i++)
   {
-      if ( !isascii( s[i] ) )
+      if ( (unsigned char)s[i] >= 0x80 )
       {
-          ret = 0;
-          break;
+          return 0;
       }
   }
-  return ret;
+  return 1;
 }
 
 PLIST_API void plist_to_bin(plist_t plist, char **plist_bin, uint32_t * length)
@@ -1166,15 +1004,12 @@ PLIST_API void plist_to_bin(plist_t plist, char **plist_bin, uint32_t * length)
     uint8_t offset_size = 0;
     uint8_t ref_size = 0;
     uint64_t num_objects = 0;
-    uint64_t root_object = 0;
     uint64_t offset_table_index = 0;
     bytearray_t *bplist_buff = NULL;
     uint64_t i = 0;
-    uint8_t *buff = NULL;
     uint64_t *offsets = NULL;
-    bplist_trailer_t trailer;
-    uint64_t objects_len = 0;
-    uint64_t buff_len = 0;
+    uint8_t trailer[BPLIST_TRAILER_SIZE];
+    size_t req = 0;
 
     //check for valid input
     if (!plist || !plist_bin || *plist_bin || !length)
@@ -1184,22 +1019,23 @@ PLIST_API void plist_to_bin(plist_t plist, char **plist_bin, uint32_t * length)
     objects = ptr_array_new(4096);
     //hashtable to write only once same nodes
     ref_table = hash_table_new(plist_data_hash, plist_data_compare, free);
+    if (!objects || !ref_table) {
+        ptr_array_free(objects);
+        hash_table_destroy(ref_table);
+        return;
+    }
 
     //serialize plist
     ser_s.objects = objects;
     ser_s.ref_table = ref_table;
+    ser_s.failed = 0;
     serialize_plist(plist, &ser_s);
 
     //now stream to output buffer
-    offset_size = 0;			//unknown yet
-    objects_len = objects->len;
-    ref_size = get_needed_bytes(objects_len);
     num_objects = objects->len;
-    root_object = 0;			//root is first in list
-    offset_table_index = 0;		//unknown yet
+    ref_size = get_needed_bytes(num_objects);
 
     //figure out the storage size required
-    size_t req = 0;
     for (i = 0; i < num_objects; i++)
     {
         node_t* node = ptr_array_index(objects, i);
@@ -1278,18 +1114,24 @@ PLIST_API void plist_to_bin(plist_t plist, char **plist_bin, uint32_t * length)
     // add size of offset table
     req += get_needed_bytes(req) * num_objects;
     // add size of trailer
-    req += sizeof(bplist_trailer_t);
+    req += BPLIST_TRAILER_SIZE;
 
     //setup a dynamic bytes array to store bplist in
     bplist_buff = byte_array_new(req);
+    offsets = (uint64_t *) malloc((num_objects ? num_objects : 1) * sizeof(uint64_t));
+    if (ser_s.failed || !bplist_buff || !offsets) {
+        free(offsets);
+        byte_array_free(bplist_buff);
+        ptr_array_free(objects);
+        hash_table_destroy(ref_table);
+        return;
+    }
 
     //set magic number and version
     byte_array_append(bplist_buff, BPLIST_MAGIC, BPLIST_MAGIC_SIZE);
     byte_array_append(bplist_buff, BPLIST_VERSION, BPLIST_VERSION_SIZE);
 
     //write objects and table
-    offsets = (uint64_t *) malloc(num_objects * sizeof(uint64_t));
-    assert(offsets != NULL);
     for (i = 0; i < num_objects; i++)
     {
 
@@ -1299,11 +1141,11 @@ PLIST_API void plist_to_bin(plist_t plist, char **plist_bin, uint32_t * length)
         switch (data->type)
         {
         case PLIST_BOOLEAN:
-            buff = (uint8_t *) malloc(sizeof(uint8_t));
-            buff[0] = data->boolval ? BPLIST_TRUE : BPLIST_FALSE;
-            byte_array_append(bplist_buff, buff, sizeof(uint8_t));
-            free(buff);
+        {
+            uint8_t marker = data->boolval ? BPLIST_TRUE : BPLIST_FALSE;
+            byte_array_append(bplist_buff, &marker, sizeof(uint8_t));
             break;
+        }
 
         case PLIST_UINT:
             if (data->length == 16) {
@@ -1353,28 +1195,31 @@ PLIST_API void plist_to_bin(plist_t plist, char **plist_bin, uint32_t * length)
     hash_table_destroy(ref_table);
 
     //write offsets
-    buff_len = bplist_buff->len;
-    offset_size = get_needed_bytes(buff_len);
+    offset_size = get_needed_bytes(bplist_buff->len);
     offset_table_index = bplist_buff->len;
     for (i = 0; i < num_objects; i++) {
-        uint64_t offset = be64toh(offsets[i]);
-        byte_array_append(bplist_buff, (uint8_t*)&offset + (sizeof(uint64_t) - offset_size), offset_size);
+        append_be(bplist_buff, offsets[i], offset_size);
     }
     free(offsets);
 
-    //setup trailer
-    memset(trailer.unused, '\0', sizeof(trailer.unused));
-    trailer.offset_size = offset_size;
-    trailer.ref_size = ref_size;
-    trailer.num_objects = be64toh(num_objects);
-    trailer.root_object_index = be64toh(root_object);
-    trailer.offset_table_offset = be64toh(offset_table_index);
+    //setup trailer; the root object is the first one
+    memset(trailer, 0, sizeof(trailer));
+    trailer[6] = offset_size;
+    trailer[7] = ref_size;
+    write_be(trailer + 8, num_objects, 8);
+    write_be(trailer + 16, 0, 8);
+    write_be(trailer + 24, offset_table_index, 8);
 
-    byte_array_append(bplist_buff, &trailer, sizeof(bplist_trailer_t));
+    byte_array_append(bplist_buff, trailer, sizeof(trailer));
+
+    if (bplist_buff->failed || bplist_buff->len > UINT32_MAX) {
+        byte_array_free(bplist_buff);
+        return;
+    }
 
     //set output buffer and size
     *plist_bin = bplist_buff->data;
-    *length = bplist_buff->len;
+    *length = (uint32_t)bplist_buff->len;
 
     bplist_buff->data = NULL; // make sure we don't free the output buffer
     byte_array_free(bplist_buff);

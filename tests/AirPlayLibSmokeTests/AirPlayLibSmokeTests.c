@@ -13,7 +13,8 @@
 #include "raop_buffer.h"
 #include "raop.h"
 #include "raop_rtp_mirror.h"
-#include "plist/include/plist.h"
+#include "plist/plist/plist.h"
+#include "SessionTests.h"
 
 static SOCKET
 connect_local(unsigned short port)
@@ -134,7 +135,7 @@ check_mirror_reconnect(logger_t *logger)
 	callbacks.video_set_sender_paused = sender_state;
 	mirror = raop_rtp_mirror_init(logger, &callbacks, remote, sizeof(remote), "smoke", "smoke", key, key, 9);
 	assert(mirror != NULL);
-	raop_rtp_start_mirror(mirror, 0, 9, &timing_port, &data_port);
+	assert(raop_rtp_mirror_start(mirror, 0, &timing_port, &data_port) == 0);
 	assert(data_port != 0);
 	client = connect_local(data_port);
 	packet[4] = 1;
@@ -205,5 +206,5 @@ main(void)
 	check_mirror_reconnect(logger);
 	logger_destroy(logger);
 	puts("Validated production FFmpeg H.264 availability and AAC-ELD decoder initialization.");
-	return 0;
+	return run_session_tests();
 }

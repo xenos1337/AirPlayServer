@@ -26,6 +26,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+// Modified for AirPlayServer. Every change is marked with a "Modified for AirPlayServer" comment.
+
 #include "dnssd_ipc.h"
 
 #if defined(_WIN32)
@@ -102,6 +104,7 @@ uint16_t get_uint16(const char **ptr, const char *end)
 
 int put_string(const char *str, char **ptr)
 {
+    // Modified for AirPlayServer: the string is copied with memcpy and its measured length instead of strcpy.
     size_t len;
     if (!str) str = "";
     len = strlen(str) + 1;

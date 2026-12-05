@@ -3,6 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="AirPlay connection request" Width="400" SizeToContent="Height" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Topmost="True">
+    <!-- Allow is always in the left half and the buttons that follow it in the right half, so the second
+         click of a double-click on Allow cannot land on one of them. No button is the default: a stray
+         Enter must not approve a connection. -->
     <Grid Margin="24">
         <StackPanel x:Name="AskPanel">
             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xEC15;" FontSize="32"
@@ -13,19 +16,25 @@
                        TextWrapping="Wrap" Margin="0,8,0,0"/>
             <TextBlock x:Name="RemoteText" Style="{StaticResource Description}" Margin="0,4,0,0"/>
             <UniformGrid Columns="2" Margin="0,24,0,0">
-                <Button Content="Allow" Margin="0,0,4,0" HorizontalAlignment="Stretch" IsDefault="True"
-                        Style="{DynamicResource AccentButtonStyle}" Click="Allow_Click"/>
-                <Button Content="Deny" Margin="4,0,0,0" HorizontalAlignment="Stretch" Click="Deny_Click"/>
+                <Button Content="Allow" Margin="0,0,4,0" HorizontalAlignment="Stretch"
+                        Style="{DynamicResource AccentButtonStyle}" Click="Allow_Click"
+                        AutomationProperties.Name="Allow the connection"/>
+                <Button Content="Deny" Margin="4,0,0,0" HorizontalAlignment="Stretch" IsCancel="True"
+                        Click="Close_Click" AutomationProperties.Name="Deny the connection"/>
             </UniformGrid>
         </StackPanel>
 
         <StackPanel x:Name="FailedPanel" Visibility="Collapsed">
             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7BA;" FontSize="32"
                        Foreground="{DynamicResource SystemFillColorCautionBrush}"/>
-            <TextBlock Text="PIN kept private" Style="{DynamicResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
-            <TextBlock Text="Windows could not exclude this window from screen capture, so the PIN was not shown."
-                       TextWrapping="Wrap" Margin="0,8,0,0"/>
-            <Button Content="Cancel connection" Margin="0,24,0,0" HorizontalAlignment="Stretch" Click="Cancel_Click"/>
+            <TextBlock Text="Connection denied" Style="{DynamicResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
+            <TextBlock TextWrapping="Wrap" Margin="0,8,0,0"
+                       Text="Windows could not hide this window from screen capture, so the PIN was not shown. To connect anyway, turn off Hide PIN from screen capture in Settings."/>
+            <UniformGrid Columns="2" Margin="0,24,0,0">
+                <Border/>
+                <Button Content="Close" Margin="4,0,0,0" HorizontalAlignment="Stretch" IsCancel="True"
+                        Click="Close_Click"/>
+            </UniformGrid>
         </StackPanel>
 
         <StackPanel x:Name="PinPanel" Visibility="Collapsed">
@@ -35,7 +44,11 @@
                 <TextBlock x:Name="PinText" Text="----" FontSize="44" FontWeight="SemiBold"
                            HorizontalAlignment="Center"/>
             </Border>
-            <Button Content="Cancel" Margin="0,24,0,0" HorizontalAlignment="Stretch" Click="Cancel_Click"/>
+            <UniformGrid Columns="2" Margin="0,24,0,0">
+                <Border/>
+                <Button Content="Deny" Margin="4,0,0,0" HorizontalAlignment="Stretch" IsCancel="True"
+                        Click="Close_Click" AutomationProperties.Name="Deny the connection"/>
+            </UniformGrid>
         </StackPanel>
     </Grid>
 </Window>

@@ -98,7 +98,7 @@
       <PreprocessorDefinitions>WIN32;_CRT_SECURE_NO_WARNINGS;_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;$(ExternalDir);lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -113,7 +113,7 @@
       <PreprocessorDefinitions>WIN32;_CRT_SECURE_NO_WARNINGS;_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;$(ExternalDir);lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -130,7 +130,7 @@
       <PreprocessorDefinitions>WIN32;_CRT_SECURE_NO_WARNINGS;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;$(ExternalDir);lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -149,7 +149,7 @@
       <PreprocessorDefinitions>WIN32;_CRT_SECURE_NO_WARNINGS;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;$(ExternalDir);lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>lib\ed25519;$(ExternalDir)\ffmpeg\include;lib;lib\crypto;lib\curve25519;lib\playfair;include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -163,23 +163,23 @@
     <ClInclude Include="include\dnssd.h" />
     <ClInclude Include="include\raop.h" />
     <ClInclude Include="include\stream.h" />
-    <ClInclude Include="lib\aes.h" />
-    <ClInclude Include="lib\aes.hpp" />
     <ClInclude Include="lib\aes_ctr.h" />
     <ClInclude Include="lib\airplay_handlers.h" />
-    <ClInclude Include="lib\base64.h" />
+    <ClInclude Include="lib\alac_decoder.h" />
+    <ClInclude Include="lib\alac\ALACAudioTypes.h" />
+    <ClInclude Include="lib\alac\ALACBitUtilities.h" />
+    <ClInclude Include="lib\alac\ALACDecoder.h" />
+    <ClInclude Include="lib\alac\EndianPortable.h" />
+    <ClInclude Include="lib\alac\aglib.h" />
+    <ClInclude Include="lib\alac\dplib.h" />
+    <ClInclude Include="lib\alac\matrixlib.h" />
     <ClInclude Include="lib\byteutils.h" />
     <ClInclude Include="lib\compat.h" />
     <ClInclude Include="lib\crypto\bigint.h" />
     <ClInclude Include="lib\crypto\bigint_impl.h" />
     <ClInclude Include="lib\crypto\config.h" />
     <ClInclude Include="lib\crypto\crypto.h" />
-    <ClInclude Include="lib\crypto\os_port.h">
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
-    </ClInclude>
+    <ClInclude Include="lib\crypto\os_port.h" />
     <ClInclude Include="lib\curve25519\curve25519.h" />
     <ClInclude Include="lib\digest.h" />
     <ClInclude Include="lib\dnssdint.h" />
@@ -197,40 +197,42 @@
     <ClInclude Include="lib\http_request.h" />
     <ClInclude Include="lib\http_response.h" />
     <ClInclude Include="lib\logger.h" />
-    <ClInclude Include="lib\memalign.h" />
     <ClInclude Include="lib\mirror_buffer.h" />
     <ClInclude Include="lib\netutils.h" />
     <ClInclude Include="lib\pairing.h" />
-	<ClInclude Include="lib\pinpair.h" />
+    <ClInclude Include="lib\pinpair.h" />
     <ClInclude Include="lib\playfair\omg_hax.h" />
     <ClInclude Include="lib\playfair\playfair.h" />
-    <ClInclude Include="lib\plist.h" />
-    <ClInclude Include="lib\alac_decoder.h" />
-    <ClInclude Include="lib\alac\ALACAudioTypes.h" />
-    <ClInclude Include="lib\alac\ALACBitUtilities.h" />
-    <ClInclude Include="lib\alac\ALACDecoder.h" />
-    <ClInclude Include="lib\alac\EndianPortable.h" />
-    <ClInclude Include="lib\alac\aglib.h" />
-    <ClInclude Include="lib\alac\dplib.h" />
-    <ClInclude Include="lib\alac\matrixlib.h" />
+    <ClInclude Include="lib\plist\bytearray.h" />
+    <ClInclude Include="lib\plist\hashtable.h" />
+    <ClInclude Include="lib\plist\list.h" />
+    <ClInclude Include="lib\plist\node.h" />
+    <ClInclude Include="lib\plist\node_list.h" />
+    <ClInclude Include="lib\plist\object.h" />
+    <ClInclude Include="lib\plist\plist.h" />
+    <ClInclude Include="lib\plist\plist\plist.h" />
+    <ClInclude Include="lib\plist\ptrarray.h" />
     <ClInclude Include="lib\raop_buffer.h" />
     <ClInclude Include="lib\raop_handlers.h" />
     <ClInclude Include="lib\raop_rtp.h" />
     <ClInclude Include="lib\raop_rtp_mirror.h" />
-    <ClInclude Include="lib\rsakey.h" />
-    <ClInclude Include="lib\rsapem.h" />
-    <ClInclude Include="lib\sdp.h" />
     <ClInclude Include="lib\sockets.h" />
     <ClInclude Include="lib\threads.h" />
     <ClInclude Include="lib\utils.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="airplay2.cpp" />
     <ClCompile Include="compat.c" />
-    <ClCompile Include="lib\aes2.c" />
     <ClCompile Include="lib\aes_ctr.c" />
     <ClCompile Include="lib\airplay.c" />
-    <ClCompile Include="lib\base64.c" />
+    <ClCompile Include="lib\alac_decoder.cpp" />
+    <ClCompile Include="lib\alac\ALACBitUtilities.c" />
+    <ClCompile Include="lib\alac\ALACDecoder.cpp" />
+    <ClCompile Include="lib\alac\EndianPortable.c">
+      <PreprocessorDefinitions>TARGET_OS_WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ag_dec.c" />
+    <ClCompile Include="lib\alac\dp_dec.c" />
+    <ClCompile Include="lib\alac\matrix_dec.c" />
     <ClCompile Include="lib\byteutils.c" />
     <ClCompile Include="lib\crypto\aes.c" />
     <ClCompile Include="lib\crypto\bigint.c" />
@@ -260,41 +262,28 @@
     <ClCompile Include="lib\mirror_buffer.c" />
     <ClCompile Include="lib\netutils.c" />
     <ClCompile Include="lib\pairing.c" />
-	<ClCompile Include="lib\pinpair.c" />
+    <ClCompile Include="lib\pinpair.c" />
     <ClCompile Include="lib\playfair\hand_garble.c" />
     <ClCompile Include="lib\playfair\modified_md5.c" />
     <ClCompile Include="lib\playfair\omg_hax.c" />
     <ClCompile Include="lib\playfair\playfair.c" />
     <ClCompile Include="lib\playfair\sap_hash.c" />
-    <ClCompile Include="lib\plist.c" />
+    <ClCompile Include="lib\plist\bplist.c" />
+    <ClCompile Include="lib\plist\bytearray.c" />
+    <ClCompile Include="lib\plist\hashtable.c" />
+    <ClCompile Include="lib\plist\list.c" />
+    <ClCompile Include="lib\plist\node.c" />
+    <ClCompile Include="lib\plist\node_list.c" />
+    <ClCompile Include="lib\plist\plist.c" />
+    <ClCompile Include="lib\plist\ptrarray.c" />
     <ClCompile Include="lib\raop.c" />
-    <ClCompile Include="lib\alac_decoder.cpp" />
-    <ClCompile Include="lib\alac\ALACBitUtilities.c" />
-    <ClCompile Include="lib\alac\ALACDecoder.cpp" />
-    <ClCompile Include="lib\alac\EndianPortable.c">
-      <PreprocessorDefinitions>TARGET_OS_WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="lib\alac\ag_dec.c">
-      <SDLCheck>false</SDLCheck>
-    </ClCompile>
-    <ClCompile Include="lib\alac\dp_dec.c" />
-    <ClCompile Include="lib\alac\matrix_dec.c" />
     <ClCompile Include="lib\raop_buffer.c" />
     <ClCompile Include="lib\raop_rtp.c" />
     <ClCompile Include="lib\raop_rtp_mirror.c" />
-    <ClCompile Include="lib\rsakey.c" />
-    <ClCompile Include="lib\rsapem.c" />
-    <ClCompile Include="lib\sdp.c" />
     <ClCompile Include="lib\utils.c" />
   </ItemGroup>
   <ItemGroup>
-    <Text Include="lib\CMakeLists.txt" />
-    <Text Include="lib\crypto\CMakeLists.txt" />
-    <Text Include="lib\curve25519\CMakeLists.txt" />
-    <Text Include="lib\ed25519\CMakeLists.txt" />
-    <Text Include="lib\playfair\CMakeLists.txt" />
-  </ItemGroup>
-  <ItemGroup>
+    <None Include="lib\alac\LICENSE" />
     <None Include="lib\playfair\LICENSE.md" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

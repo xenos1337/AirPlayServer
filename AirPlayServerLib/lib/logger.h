@@ -29,6 +29,7 @@ typedef void (*logger_callback_t)(void *cls, int level, const char *msg);
 
 typedef struct logger_s logger_t;
 
+/* Returns NULL if memory ran out. */
 logger_t *logger_init();
 void logger_destroy(logger_t *logger);
 
@@ -36,26 +37,5 @@ void logger_set_level(logger_t *logger, int level);
 void logger_set_callback(logger_t *logger, logger_callback_t callback, void *cls);
 
 void logger_log(logger_t *logger, int level, const char *fmt, ...);
-
-// #include <stdlib.h>
-// #include <assert.h>
-// #include <stdio.h>
-// inline void* malloc(size_t len) {
-// 	void* v = malloc(len);
-// // 	printf("malloc: %d\n", (int)len);
-// 	return v;
-// }
-// 
-// inline void* calloc(size_t count, size_t len) {
-// 	void* v = calloc(count, len);
-// 	printf("calloc: %d\n", (int)count * len);
-// 	return v;
-// }
-// 
-// inline void* realloc(void* p, size_t len) {
-// 	void* v = realloc(p, len);
-// 	printf("realloc: %d\n", (int)len);
-// 	return v;
-// }
 
 #endif

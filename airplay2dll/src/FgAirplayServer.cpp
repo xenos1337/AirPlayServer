@@ -6,7 +6,7 @@
 #include <bcrypt.h>
 #include <cstdlib>
 #include <fstream>
-#include <thread>
+#include <new>
 #include <vector>
 #include "CAutoLock.h"
 
@@ -152,26 +152,15 @@ FgAirplayServer::FgAirplayServer()
 	, m_pDnsSd(NULL)
 	, m_pAirplay(NULL)
 	, m_pRaop(NULL)
-	, m_fScaleRatio(1.0f)
 	, m_compressedOnly(false)
+	, m_pChannel(NULL)
 	, m_dacpPort(0)
 {
-	memset(&m_stAirplayCB, 0, sizeof(airplay_callbacks_t));
 	memset(&m_stRaopCB, 0, sizeof(raop_callbacks_t));
-	m_stAirplayCB.cls = this;
 	m_stRaopCB.cls = this;
-
-// 	m_stAirplayCB.audio_init = audio_init;
-// 	m_stAirplayCB.audio_process = audio_process_ap;
-// 	m_stAirplayCB.audio_flush = audio_flush;
-// 	m_stAirplayCB.audio_destroy = audio_destroy;
-	m_stAirplayCB.video_play = ap_video_play;
-	m_stAirplayCB.video_get_play_info = ap_video_get_play_info;
-	m_stAirplayCB.pin_request = pin_request;
 
 	m_stRaopCB.connected = connected;
 	m_stRaopCB.disconnected = disconnected;
-	// m_stRaopCB.audio_init = audio_init;
 	m_stRaopCB.audio_set_volume = audio_set_volume;
 	m_stRaopCB.audio_set_metadata = audio_set_metadata;
 	m_stRaopCB.audio_set_coverart = audio_set_coverart;
@@ -179,47 +168,51 @@ FgAirplayServer::FgAirplayServer()
 	m_stRaopCB.audio_process = audio_process;
 	m_stRaopCB.audio_flush = audio_flush;
 	m_stRaopCB.pairing_request = pairing_request;
-	// m_stRaopCB.audio_destroy = audio_destroy;
 	m_stRaopCB.video_process = video_process;
 	m_stRaopCB.pin_request = pin_request;
 	m_stRaopCB.video_report_geometry = video_report_geometry;
 	m_stRaopCB.video_set_sender_paused = video_set_sender_paused;
+	m_stRaopCB.session_event = session_event;
 
-	m_mutexMap = CreateMutex(NULL, FALSE, NULL);
-	m_mutexRemote = CreateMutex(NULL, FALSE, NULL);
+	InitializeSRWLock(&m_lockChannel);
+	InitializeSRWLock(&m_lockRemote);
 }
 
 FgAirplayServer::~FgAirplayServer()
 {
-	m_pCallback = NULL;
-
-	clearChannels();
-
-	CloseHandle(m_mutexMap);
-	CloseHandle(m_mutexRemote);
+	stop();
 }
 
-int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN], 
+int FgAirplayServer::start(const char* serverName,
 	unsigned int raopPort, unsigned int airplayPort,
 	IAirServerCallback* callback, const char* password,
 	unsigned int displayWidth, unsigned int displayHeight, bool compressedOnly)
 {
+	if (serverName == NULL || serverName[0] == '\0' || strlen(serverName) > AIRPLAY_NAME_MAX_BYTES) {
+		return FG_SERVER_ERROR_INVALID_NAME;
+	}
+	if (raopPort > 0xffff || airplayPort > 0xffff) {
+		return FG_SERVER_ERROR_OTHER;
+	}
+
 	m_pCallback = callback;
 	const char* authPassword = (password != NULL && password[0] != '\0') ? password : NULL;
 	m_compressedOnly = compressedOnly;
 
-	unsigned short raop_port = raopPort;
-	unsigned short airplay_port = airplayPort;
+	unsigned short raop_port = (unsigned short)raopPort;
+	unsigned short airplay_port = (unsigned short)airplayPort;
 	char hwaddr[] = { 0x48, 0x5d, 0x60, 0x7c, static_cast<char>(0xee), 0x22 };
-	char* pemstr = NULL;
 	std::array<unsigned char, kPairingSeedSize> pairingSeed = {};
 	const bool hasPersistentPairingSeed = loadOrCreatePairingSeed(pairingSeed);
-	const bool externalDiscovery = environmentFlagEnabled("MIRRORSIM_EXTERNAL_DNSSD");
+	// Only the headless adapter may advertise the receiver itself or pin its
+	// hardware address; the app ignores both variables.
+	const bool externalDiscovery = compressedOnly && environmentFlagEnabled("MIRRORSIM_EXTERNAL_DNSSD");
+	const bool configuredAddress = compressedOnly && loadConfiguredHardwareAddress(hwaddr);
 
-	int ret = 0;
+	int error = FG_SERVER_OK;
 	do {
 
-		if (!loadConfiguredHardwareAddress(hwaddr) && !GetPrimaryMacAddress(hwaddr))
+		if (!configuredAddress && !GetPrimaryMacAddress(hwaddr))
 		{
 			const bool derived = hasPersistentPairingSeed && deriveHardwareAddress(pairingSeed, hwaddr);
 			if (m_pCallback)
@@ -231,25 +224,25 @@ int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN],
 		}
 
 		m_pAirplay = hasPersistentPairingSeed
-			? airplay_init_with_seed(10, &m_stAirplayCB, pemstr, pairingSeed.data(), &ret)
-			: airplay_init(10, &m_stAirplayCB, pemstr, &ret);
+			? airplay_init_with_seed(10, pairingSeed.data())
+			: airplay_init(10);
 		if (m_pAirplay == NULL) {
-			ret = -1;
-			break;
-		}
-		ret = airplay_start(m_pAirplay, &airplay_port, hwaddr, sizeof(hwaddr), authPassword);
-		if (ret != 1) {
-			ret = -1;
+			error = FG_SERVER_ERROR_OTHER;
 			break;
 		}
 		airplay_set_log_level(m_pAirplay, RAOP_LOG_DEBUG);
 		airplay_set_log_callback(m_pAirplay, &log_callback, this);
+		int ret = airplay_start(m_pAirplay, &airplay_port, hwaddr, sizeof(hwaddr));
+		if (ret != 1) {
+			error = ret == AIRPLAY_ERROR_PORT_IN_USE ? FG_SERVER_ERROR_PORT_IN_USE : FG_SERVER_ERROR_OTHER;
+			break;
+		}
 
 		m_pRaop = hasPersistentPairingSeed
 			? raop_init_with_seed(10, &m_stRaopCB, pairingSeed.data())
 			: raop_init(10, &m_stRaopCB);
 		if (m_pRaop == NULL) {
-			ret = -1;
+			error = FG_SERVER_ERROR_OTHER;
 			break;
 		}
 
@@ -258,27 +251,24 @@ int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN],
 		raop_set_password(m_pRaop, authPassword);
 		raop_set_display_size(m_pRaop, displayWidth, displayHeight);
 		raop_set_identity(m_pRaop, serverName, hwaddr, sizeof(hwaddr));
+		// Senders are told this port in the reply to their mirror SETUP, which
+		// can arrive as soon as the service listens.
+		raop_set_port(m_pRaop, raop_port);
 		ret = raop_start(m_pRaop, &raop_port);
 		if (ret != 1) {
-			ret = -1;
+			error = ret == RAOP_ERROR_PORT_IN_USE ? FG_SERVER_ERROR_PORT_IN_USE : FG_SERVER_ERROR_OTHER;
 			break;
 		}
 		raop_set_port(m_pRaop, raop_port);
-		ret = 0;
 
 		if (!externalDiscovery)
 		{
-			m_pDnsSd = dnssd_init(&ret);
-			if (m_pDnsSd == NULL) {
-				ret = -1;
-				break;
-			}
-			ret = dnssd_register_raop(m_pDnsSd, serverName, raop_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0);
-			if (ret < 0) {
-				break;
-			}
-			ret = dnssd_register_airplay(m_pDnsSd, serverName, airplay_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0);
-			if (ret < 0) {
+			int dnssdError = 0;
+			m_pDnsSd = dnssd_init(&dnssdError);
+			if (m_pDnsSd == NULL ||
+				dnssd_register_raop(m_pDnsSd, serverName, raop_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0) < 0 ||
+				dnssd_register_airplay(m_pDnsSd, serverName, airplay_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0) < 0) {
+				error = FG_SERVER_ERROR_BONJOUR;
 				break;
 			}
 		}
@@ -287,14 +277,26 @@ int FgAirplayServer::start(const char serverName[AIRPLAY_NAME_LEN],
 			raop_log_info(m_pRaop, "External DNS-SD advertisement enabled");
 		}
 
-		raop_log_info(m_pRaop, "Startup complete... Kill with Ctrl+C\n");
+		raop_log_info(m_pRaop, "Startup complete");
 	} while (false);
 
-	if (ret != 0) {
+	if (error != FG_SERVER_OK) {
 		stop();
 	}
 
-	return ret;
+	return error;
+}
+
+int FgAirplayServer::health()
+{
+	if (m_pRaop == NULL || m_pAirplay == NULL ||
+		!raop_is_running(m_pRaop) || !airplay_is_running(m_pAirplay)) {
+		return FG_SERVER_ERROR_OTHER;
+	}
+	if (m_pDnsSd != NULL && !dnssd_is_registered(m_pDnsSd)) {
+		return FG_SERVER_ERROR_BONJOUR;
+	}
+	return FG_SERVER_OK;
 }
 
 void FgAirplayServer::disconnect()
@@ -304,9 +306,24 @@ void FgAirplayServer::disconnect()
 	}
 }
 
+void FgAirplayServer::revokePinApproval()
+{
+	if (m_pRaop != NULL) {
+		raop_revoke_pin_approval(m_pRaop);
+	}
+}
+
+enum DacpResult {
+	// No connection: the sender may have moved its remote control service.
+	DACP_UNREACHABLE,
+	// The request went out but was not confirmed.
+	DACP_FAILED,
+	DACP_OK
+};
+
 // Sends one DACP request and waits for the reply. Senders answer 204 No
 // Content when they accept a command.
-static bool sendDacpRequest(const unsigned char* address, int addressLength, unsigned short port,
+static DacpResult sendDacpRequest(const unsigned char* address, int addressLength, unsigned short port,
 	const std::string& activeRemote, const char* command)
 {
 	sockaddr_storage target = {};
@@ -324,14 +341,14 @@ static bool sendDacpRequest(const unsigned char* address, int addressLength, uns
 		memcpy(&in6->sin6_addr, address, 16);
 		targetLength = sizeof(sockaddr_in6);
 	} else {
-		return false;
+		return DACP_UNREACHABLE;
 	}
 
 	SOCKET sock = socket(target.ss_family, SOCK_STREAM, IPPROTO_TCP);
 	if (sock == INVALID_SOCKET) {
-		return false;
+		return DACP_UNREACHABLE;
 	}
-	bool ok = false;
+	DacpResult result = DACP_UNREACHABLE;
 	u_long nonBlocking = 1;
 	ioctlsocket(sock, FIONBIO, &nonBlocking);
 	connect(sock, (sockaddr*)&target, targetLength);
@@ -340,6 +357,7 @@ static bool sendDacpRequest(const unsigned char* address, int addressLength, uns
 	FD_SET(sock, &writable);
 	timeval timeout = { 2, 0 };
 	if (select(0, NULL, &writable, NULL, &timeout) == 1) {
+		result = DACP_FAILED;
 		u_long blocking = 0;
 		ioctlsocket(sock, FIONBIO, &blocking);
 		DWORD receiveTimeout = 2000;
@@ -349,13 +367,13 @@ static bool sendDacpRequest(const unsigned char* address, int addressLength, uns
 			"Active-Remote: " + activeRemote + "\r\n\r\n";
 		char reply[64] = {};
 		if (send(sock, request.c_str(), (int)request.size(), 0) == (int)request.size() &&
-			recv(sock, reply, sizeof(reply) - 1, 0) > 12) {
+			recv(sock, reply, sizeof(reply) - 1, 0) > 12 && reply[9] == '2') {
 			// "HTTP/1.1 204 No Content"
-			ok = reply[9] == '2';
+			result = DACP_OK;
 		}
 	}
 	closesocket(sock);
-	return ok;
+	return result;
 }
 
 bool FgAirplayServer::sendRemoteCommand(const char* command)
@@ -370,45 +388,54 @@ bool FgAirplayServer::sendRemoteCommand(const char* command)
 		}
 	}
 
-	std::string dacpId, activeRemote;
-	unsigned short port;
-	{
-		CAutoLock oLock(m_mutexRemote, "sendRemoteCommand");
-		dacpId = m_dacpId;
-		activeRemote = m_activeRemote;
-		port = m_dacpPort;
-	}
-	unsigned char address[16];
-	int addressLength = raop_get_session_address(m_pRaop, address, sizeof(address));
-	if (dacpId.empty() || addressLength == 0) {
-		return false;
-	}
+	try {
+		std::string dacpId, activeRemote;
+		unsigned short port;
+		{
+			CAutoLock oLock(m_lockRemote);
+			dacpId = m_dacpId;
+			activeRemote = m_activeRemote;
+			port = m_dacpPort;
+		}
+		unsigned char address[16];
+		int addressLength = raop_get_session_address(m_pRaop, address, sizeof(address));
+		if (dacpId.empty() || addressLength == 0) {
+			return false;
+		}
 
-	// The port is looked up once per sender; a failed request looks it up
-	// again in case the sender restarted its remote control service.
-	for (int attempt = 0; attempt < 2; ++attempt) {
-		if (port == 0) {
-			if (m_pDnsSd == NULL || dnssd_resolve_dacp(m_pDnsSd, dacpId.c_str(), &port, 2000) != 0) {
-				raop_log_info(m_pRaop, "Remote control: sender %s not found", dacpId.c_str());
-				return false;
+		// The port is looked up once per sender. If nothing answers there, it
+		// is looked up again in case the sender restarted its remote control
+		// service. A request that went out is never repeated: the sender may
+		// have carried it out without confirming it.
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			if (port == 0) {
+				if (m_pDnsSd == NULL || dnssd_resolve_dacp(m_pDnsSd, dacpId.c_str(), &port, 2000) != 0) {
+					raop_log_info(m_pRaop, "Remote control: sender %s not found", dacpId.c_str());
+					return false;
+				}
+				CAutoLock oLock(m_lockRemote);
+				if (m_dacpId == dacpId) {
+					m_dacpPort = port;
+				}
 			}
-			CAutoLock oLock(m_mutexRemote, "sendRemoteCommand");
-			if (m_dacpId == dacpId) {
-				m_dacpPort = port;
+			const DacpResult result = sendDacpRequest(address, addressLength, port, activeRemote, command);
+			if (result == DACP_OK) {
+				return true;
 			}
+			if (result == DACP_FAILED) {
+				break;
+			}
+			port = 0;
 		}
-		if (sendDacpRequest(address, addressLength, port, activeRemote, command)) {
-			return true;
-		}
-		port = 0;
+		raop_log_info(m_pRaop, "Remote control: command %s failed", command);
+	} catch (...) {
 	}
-	raop_log_info(m_pRaop, "Remote control: command %s failed", command);
 	return false;
 }
 
 void FgAirplayServer::stop()
 {
-	// First, stop accepting new connections by unregistering DNS-SD
+	// Stop advertising first so that no new sender arrives during shutdown.
 	if (m_pDnsSd) {
 		dnssd_unregister_airplay(m_pDnsSd);
 		dnssd_unregister_raop(m_pDnsSd);
@@ -416,69 +443,35 @@ void FgAirplayServer::stop()
 		m_pDnsSd = NULL;
 	}
 
-	// Wait a bit to let any in-flight callbacks complete
-	// This prevents crashes from callbacks accessing destroyed objects
-	Sleep(100);
-
-	// Now destroy the servers
+	// Destroying a service ends its threads, so no callback runs once these
+	// calls have returned. An open session is reported as disconnected first.
 	if (m_pRaop) {
 		raop_destroy(m_pRaop);
-// 		raop_set_log_callback(m_pRaop, &log_callback, NULL);
 		m_pRaop = NULL;
 	}
 
 	if (m_pAirplay) {
 		airplay_destroy(m_pAirplay);
-// 		airplay_set_log_callback(m_pAirplay, &log_callback, NULL);
 		m_pAirplay = NULL;
 	}
 
-	// Wait again to ensure all callbacks have finished
-	Sleep(100);
-
-	// Clear all channels
-	clearChannels();
-	
-	// Finally, clear the callback pointer
+	releaseChannel();
 	m_pCallback = NULL;
 }
 
-float FgAirplayServer::setScale(float fRatio)
+void FgAirplayServer::releaseChannel()
 {
-	m_fScaleRatio = min(10, max(0.1, fRatio));
-
-	FgAirplayChannelMap::iterator it;
-	for (it = m_mapChannel.begin(); it != m_mapChannel.end(); ++it)
+	FgAirplayChannel* pChannel;
 	{
-		it->second->setScale(m_fScaleRatio);
+		CAutoLock oLock(m_lockChannel);
+		pChannel = m_pChannel;
+		m_pChannel = NULL;
 	}
-	return m_fScaleRatio;
-}
-
-void FgAirplayServer::clearChannels()
-{
-	CAutoLock oLock(m_mutexMap, "clearChannels");
-	while (m_mapChannel.size() > 0)
-	{
-		FgAirplayChannelMap::iterator it = m_mapChannel.begin();
-		it->second->release();
-		m_mapChannel.erase(it);
+	// Outside the lock: the last reference frees the decoder.
+	if (pChannel) {
+		pChannel->release();
 	}
 }
-
-FgAirplayChannel* FgAirplayServer::getChannel(const char* remoteDeviceId)
-{
-	std::string deviceId(remoteDeviceId);
-	FgAirplayChannel* pChannel = m_mapChannel[deviceId];
-	if (NULL == pChannel)
-	{
-		pChannel = new FgAirplayChannel(m_pCallback);
-		m_mapChannel[deviceId] = pChannel;
-	}
-
-	return pChannel;
-}
-
 
 void FgAirplayServer::connected(void* cls, const char* remoteName, const char* remoteDeviceId)
 {
@@ -487,10 +480,13 @@ void FgAirplayServer::connected(void* cls, const char* remoteName, const char* r
 	{
 		return;
 	}
+	// Every session decodes with a decoder of its own.
+	pServer->releaseChannel();
 	if (!pServer->m_compressedOnly)
 	{
-		CAutoLock oLock(pServer->m_mutexMap, "connected");
-		pServer->getChannel(remoteDeviceId);
+		FgAirplayChannel* pChannel = new (std::nothrow) FgAirplayChannel(pServer->m_pCallback);
+		CAutoLock oLock(pServer->m_lockChannel);
+		pServer->m_pChannel = pChannel;
 	}
 
 	if (pServer->m_pCallback != NULL)
@@ -507,41 +503,18 @@ void FgAirplayServer::disconnected(void* cls, const char* remoteName, const char
 		return;
 	}
 	{
-		CAutoLock oLock(pServer->m_mutexRemote, "disconnected");
+		CAutoLock oLock(pServer->m_lockRemote);
 		pServer->m_dacpId.clear();
 		pServer->m_activeRemote.clear();
 		pServer->m_dacpPort = 0;
 	}
-	// Safely call the callback
 	if (pServer->m_pCallback != NULL)
 	{
 		pServer->m_pCallback->remoteControlChanged(false);
 		pServer->m_pCallback->disconnected(remoteName, remoteDeviceId);
 	}
-	if (pServer->m_compressedOnly)
-	{
-		return;
-	}
-
-	// Wait a bit to ensure any in-flight video/audio processing completes
-	// This prevents accessing channels that are about to be deleted
-	Sleep(50);
-
-	// Now safely remove the channel
-	FgAirplayChannel* pChannel = NULL;
-	{
-		CAutoLock oLock(pServer->m_mutexMap, "disconnected");
-		std::string deviceId(remoteDeviceId);
-		FgAirplayChannelMap::iterator it = pServer->m_mapChannel.find(deviceId);
-		if (it != pServer->m_mapChannel.end()) {
-			pChannel = it->second;
-			pServer->m_mapChannel.erase(it);
-		}
-	}
-	// Release outside the critical section to avoid holding lock too long
-	if (pChannel) {
-		pChannel->release();
-	}
+	// The session's streams have stopped, so nothing decodes any more.
+	pServer->releaseChannel();
 }
 
 int FgAirplayServer::pairing_request(
@@ -572,11 +545,6 @@ int FgAirplayServer::pairing_request(
 		pairingFingerprint) ? 1 : 0;
 }
 
-// void* FgAirplayServer::audio_init(void* opaque, int bits, int channels, int samplerate)
-// {
-// 	return nullptr;
-// }
-
 void FgAirplayServer::audio_set_volume(void* cls, void* session, float volume, const char* remoteName, const char* remoteDeviceId)
 {
 	FgAirplayServer* pServer = (FgAirplayServer*)cls;
@@ -592,9 +560,13 @@ void FgAirplayServer::audio_set_volume(void* cls, void* session, float volume, c
 	}
 }
 
+// Track details sit one container deep; anything nested deeper than this is
+// not a track listing.
+static const int kMaxDmapDepth = 4;
+
 // DMAP is a list of items: a 4-character tag, a big-endian 32-bit length,
 // then the value. Track details come inside an "mlit" container.
-static void readDmapTrack(const unsigned char* data, int size,
+static void readDmapTrack(const unsigned char* data, int size, int depth,
 	std::string& title, std::string& artist, std::string& album)
 {
 	while (size >= 8) {
@@ -605,7 +577,9 @@ static void readDmapTrack(const unsigned char* data, int size,
 		}
 		const char* value = (const char*)data + 8;
 		if (memcmp(data, "mlit", 4) == 0) {
-			readDmapTrack(data + 8, (int)length, title, artist, album);
+			if (depth < kMaxDmapDepth) {
+				readDmapTrack(data + 8, (int)length, depth + 1, title, artist, album);
+			}
 		} else if (memcmp(data, "minm", 4) == 0) {
 			title.assign(value, length);
 		} else if (memcmp(data, "asar", 4) == 0) {
@@ -624,10 +598,14 @@ void FgAirplayServer::audio_set_metadata(void* cls, void* session, const void* b
 	if (pServer == NULL || pServer->m_pCallback == NULL || buffer == NULL || buflen <= 0) {
 		return;
 	}
-	std::string title, artist, album;
-	readDmapTrack((const unsigned char*)buffer, buflen, title, artist, album);
-	if (!title.empty() || !artist.empty() || !album.empty()) {
-		pServer->m_pCallback->trackInfoChanged(title.c_str(), artist.c_str(), album.c_str());
+	try {
+		std::string title, artist, album;
+		readDmapTrack((const unsigned char*)buffer, buflen, 0, title, artist, album);
+		if (!title.empty() || !artist.empty() || !album.empty()) {
+			pServer->m_pCallback->trackInfoChanged(title.c_str(), artist.c_str(), album.c_str());
+		}
+	} catch (...) {
+		// Out of memory: this track keeps its previous details.
 	}
 }
 
@@ -638,15 +616,17 @@ void FgAirplayServer::audio_remote_control_id(void* cls, const char* dacpId, con
 	if (pServer == NULL || dacpId == NULL || activeRemote == NULL) {
 		return;
 	}
-	bool changed;
-	{
-		CAutoLock oLock(pServer->m_mutexRemote, "audio_remote_control_id");
+	bool changed = false;
+	try {
+		CAutoLock oLock(pServer->m_lockRemote);
 		changed = pServer->m_dacpId != dacpId || pServer->m_activeRemote != activeRemote;
 		if (changed) {
 			pServer->m_dacpId = dacpId;
 			pServer->m_activeRemote = activeRemote;
 			pServer->m_dacpPort = 0;
 		}
+	} catch (...) {
+		return;
 	}
 	if (changed && pServer->m_pCallback != NULL) {
 		pServer->m_pCallback->remoteControlChanged(true);
@@ -656,15 +636,12 @@ void FgAirplayServer::audio_remote_control_id(void* cls, const char* dacpId, con
 void FgAirplayServer::audio_set_coverart(void* cls, void* session, const void* buffer, int buflen, const char* remoteName, const char* remoteDeviceId)
 {
 	FgAirplayServer* pServer = (FgAirplayServer*)cls;
-	if (pServer == NULL || pServer->m_pCallback == NULL || buffer == NULL || buflen <= 0) {
+	if (pServer == NULL || pServer->m_pCallback == NULL || buffer == NULL ||
+		buflen <= 0 || buflen > AIRPLAY_COVER_ART_MAX_BYTES) {
 		return;
 	}
 	pServer->m_pCallback->coverArtChanged((const unsigned char*)buffer, buflen);
 }
-
-// void FgAirplayServer::audio_process_ap(void* cls, void* session, const void* buffer, int buflen)
-// {
-// }
 
 void FgAirplayServer::audio_process(void* cls, pcm_data_struct* data, const char* remoteName, const char* remoteDeviceId)
 {
@@ -677,53 +654,35 @@ void FgAirplayServer::audio_process(void* cls, pcm_data_struct* data, const char
 	{
 		return;
 	}
-	// Check if we're shutting down before processing audio
-	if (!pServer->m_pRaop || !pServer->m_pAirplay || !pServer->m_pCallback)
-	{
-		return;
-	}
 
 	if (pServer->m_pCallback != NULL)
 	{
-		SFgAudioFrame* frame = new SFgAudioFrame();
-		frame->bitsPerSample = data->bits_per_sample;
-		frame->channels = data->channels;
-		frame->pts = data->pts;
-		frame->sampleRate = data->sample_rate;
-		frame->dataLen = data->data_len;
-		frame->data = new uint8_t[frame->dataLen];
-		memcpy(frame->data, data->data, frame->dataLen);
+		// The samples stay valid for the duration of the call.
+		SFgAudioFrame frame = {};
+		frame.bitsPerSample = data->bits_per_sample;
+		frame.channels = data->channels;
+		frame.pts = data->pts;
+		frame.sampleRate = data->sample_rate;
+		frame.dataLen = data->data_len;
+		frame.data = (unsigned char*)data->data;
 
-		pServer->m_pCallback->outputAudio(frame, remoteName, remoteDeviceId);
-		delete[] frame->data;
-		delete frame;
+		pServer->m_pCallback->outputAudio(&frame, remoteName, remoteDeviceId);
 	}
 }
 
 void FgAirplayServer::audio_flush(void* cls, void* session, const char* remoteName, const char* remoteDeviceId)
 {
-}
-
-void FgAirplayServer::audio_destroy(void* cls, void* session, const char* remoteName, const char* remoteDeviceId)
-{
+	FgAirplayServer* pServer = (FgAirplayServer*)cls;
+	if (pServer != NULL && pServer->m_pCallback != NULL)
+	{
+		pServer->m_pCallback->audioFlushed(remoteName, remoteDeviceId);
+	}
 }
 
 void FgAirplayServer::video_process(void* cls, h264_decode_struct* h264data, const char* remoteName, const char* remoteDeviceId)
 {
-
 	FgAirplayServer* pServer = (FgAirplayServer*)cls;
-	if (!pServer)
-	{
-		return;
-	}
-	
-	// Check if we're shutting down
-	if (!pServer->m_pRaop || !pServer->m_pAirplay)
-	{
-		return;
-	}
-	
-	if (h264data->data_len <= 0)
+	if (!pServer || !h264data || h264data->data == NULL || h264data->data_len <= 0)
 	{
 		return;
 	}
@@ -741,49 +700,24 @@ void FgAirplayServer::video_process(void* cls, h264_decode_struct* h264data, con
 		pServer->m_pCallback->outputH264AccessUnit(&frame, remoteName, remoteDeviceId);
 	}
 
-	if (pServer->m_compressedOnly)
-	{
-		return;
-	}
-
-	SFgH264Data* pData = new SFgH264Data();
-	memset(pData, 0, sizeof(SFgH264Data));
-
-	if (h264data->frame_type == 0)
-	{
-		pData->size = h264data->data_len;
-		pData->data = new uint8_t[pData->size];
-		pData->is_key = 1;
-		memcpy(pData->data, h264data->data, h264data->data_len);
-	}
-	else if (h264data->frame_type == 1)
-	{
-		pData->size = h264data->data_len;
-		pData->data = new uint8_t[pData->size];
-		memcpy(pData->data, h264data->data, h264data->data_len);
-	}
-
+	// The reference keeps the decoder alive if the session ends meanwhile.
 	FgAirplayChannel* pChannel = NULL;
 	{
-		CAutoLock oLock(pServer->m_mutexMap, "video_process");
-		// Check again inside the lock in case we're shutting down
-		if (!pServer->m_pCallback) {
-			delete[] pData->data;
-			delete pData;
-			return;
-		}
-		pChannel = pServer->getChannel(remoteDeviceId);
+		CAutoLock oLock(pServer->m_lockChannel);
+		pChannel = pServer->m_pChannel;
 		if (pChannel) {
 			pChannel->addRef();
 		}
 	}
 	if (pChannel)
 	{
-		pChannel->decodeH264Data(pData, remoteName, remoteDeviceId);
+		SFgH264Data data = {};
+		data.size = h264data->data_len;
+		data.data = h264data->data;
+		data.is_key = h264data->frame_type == 0 ? 1 : 0;
+		pChannel->decodeH264Data(&data, remoteName, remoteDeviceId);
 		pChannel->release();
 	}
-	delete[] pData->data;
-	delete pData;
 }
 
 void FgAirplayServer::video_report_geometry(void* cls, float sourceWidth, float sourceHeight,
@@ -812,32 +746,6 @@ void FgAirplayServer::video_set_sender_paused(void* cls, int paused,
 	pServer->m_pCallback->videoSenderPausedChanged(paused != 0, remoteName, remoteDeviceId);
 }
 
-void FgAirplayServer::ap_video_play(void* cls, char* url, double volume, double start_pos)
-{
-	FgAirplayServer* pServer = (FgAirplayServer*)cls;
-	if (!pServer)
-	{
-		return;
-	}
-	if (pServer->m_pCallback)
-	{
-		pServer->m_pCallback->videoPlay(url, volume, start_pos);
-	}
-}
-
-void FgAirplayServer::ap_video_get_play_info(void* cls, double* duration, double* position, double* rate)
-{
-	FgAirplayServer* pServer = (FgAirplayServer*)cls;
-	if (!pServer)
-	{
-		return;
-	}
-	if (pServer->m_pCallback)
-	{
-		pServer->m_pCallback->videoGetPlayInfo(duration, position, rate);
-	}
-}
-
 int FgAirplayServer::pin_request(void* cls, const char* remoteAddress, const char* pin)
 {
 	FgAirplayServer* pServer = (FgAirplayServer*)cls;
@@ -845,6 +753,28 @@ int FgAirplayServer::pin_request(void* cls, const char* remoteAddress, const cha
 		return 0;
 	}
 	return pServer->m_pCallback->requestPinApproval(remoteAddress, pin) ? 1 : 0;
+}
+
+void FgAirplayServer::session_event(void* cls, int event)
+{
+	FgAirplayServer* pServer = (FgAirplayServer*)cls;
+	if (pServer == NULL || pServer->m_pCallback == NULL) {
+		return;
+	}
+	switch (event) {
+	case RAOP_EVENT_PAIRING_STARTED:
+		pServer->m_pCallback->receiverEvent(FG_EVENT_PAIRING_STARTED);
+		break;
+	case RAOP_EVENT_PAIRING_FAILED:
+		pServer->m_pCallback->receiverEvent(FG_EVENT_PAIRING_FAILED);
+		break;
+	case RAOP_EVENT_AUDIO_DECODE_ERROR:
+		pServer->m_pCallback->receiverEvent(FG_EVENT_AUDIO_DECODE_ERROR);
+		break;
+	case RAOP_EVENT_MIRROR_TRANSPORT_LOST:
+		pServer->m_pCallback->receiverEvent(FG_EVENT_MIRROR_TRANSPORT_LOST);
+		break;
+	}
 }
 
 void FgAirplayServer::log_callback(void* cls, int level, const char* msg)

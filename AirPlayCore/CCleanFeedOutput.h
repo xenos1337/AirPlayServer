@@ -16,6 +16,7 @@ public:
 	bool Init(SDL_Window* videoWindow, HWND videoHwnd, HWND topLevelHwnd);
 	void Shutdown();
 
+	// Called on every pass of the render loop; also finishes a pending Hide().
 	void ApplySettings(bool enabled);
 	bool IsEnabled() const { return m_enabled; }
 	bool IsReady() const { return m_window != NULL && m_renderer != NULL; }
@@ -35,12 +36,15 @@ public:
 		bool connected, bool videoVisible, bool mainWindowMinimized,
 		bool capturePrivacyActive);
 	void HandleRendererReset();
+	// Blanks the surface at once and takes the window off screen shortly after.
 	void Hide();
 
 private:
 	bool EnsureSurface();
 	bool EnsureVideoTexture(int width, int height);
 	void DestroySurface();
+	void FinishHide();
+	HWND NativeWindow() const;
 	bool HideTaskbarTab(HWND hwnd);
 	void PositionBehindMain(const SDL_Rect& captureBounds,
 		int mainRenderWidth, int mainRenderHeight);
@@ -54,7 +58,9 @@ private:
 	bool m_enabled;
 	bool m_textureHasFrame;
 	bool m_visible;
+	ULONGLONG m_hideTick;  // When a blanked window is hidden; 0 without a pending hide
 	bool m_taskbarTabHidden;
+	ULONGLONG m_createRetryTick;  // No window, renderer or texture is created before this
 	int m_videoWidth;
 	int m_videoHeight;
 };

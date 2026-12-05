@@ -4,6 +4,8 @@
 class CSDLPlayer;
 class CAirServerCallback;
 
+// Owns the receiver instance. Every method must be called on one thread
+// (CSDLPlayer's server thread).
 class CAirServer
 {
 public:
@@ -11,20 +13,21 @@ public:
 	~CAirServer();
 
 public:
-	void start(CSDLPlayer* pPlayer, const char* serverName = NULL,
+	// Replaces a running receiver. Returns FG_SERVER_OK or the reason the
+	// receiver could not be started.
+	int start(CSDLPlayer* pPlayer, const char* serverName = NULL,
 		const char* password = NULL, unsigned int displayWidth = 1920,
 		unsigned int displayHeight = 1080);
 	void stop();
-	void restart(const char* serverName, const char* password,
-		unsigned int displayWidth, unsigned int displayHeight);
 	bool isRunning() const { return m_pServer != NULL; }
+	// FG_SERVER_OK while the receiver is listening and advertised.
+	int health() const;
 	void disconnectSender();
+	void revokePinApproval();
 	bool sendRemoteCommand(const char* command);
-	float setVideoScale(float fRatio);
 
 private:
 	CAirServerCallback* m_pCallback;
-	CSDLPlayer* m_pPlayer;
 	void* m_pServer;
 };
 

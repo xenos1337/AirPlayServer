@@ -26,6 +26,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+// Modified for AirPlayServer. Every change is marked with a "Modified for AirPlayServer" comment.
+
 #include <errno.h>
 #include <stdlib.h>
 
@@ -62,9 +64,22 @@ extern BOOL IsSystemServiceDisabled();
 
     #define sleep(X) Sleep((X) * 1000)
 
-static int g_initWinsock = 0;
+// Modified for AirPlayServer: thread-safe one-time WSAStartup (with the plain flag two threads could both call it, or
+// one could use Winsock before the other's call had returned). The reference it takes is kept until the process exits:
+// it could only be released when this DLL is unloaded, in DllMain, where WSACleanup must not be called.
+static INIT_ONCE g_initWinsock = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK InitWinsock( PINIT_ONCE initOnce, PVOID parameter, PVOID * context )
+{
+    WSADATA wsaData;
+    (void) initOnce;
+    (void) parameter;
+    (void) context;
+    return( WSAStartup( MAKEWORD(2,2), &wsaData ) == 0 );
+}
     #define LOG_WARNING kDebugLevelWarning
     #define LOG_INFO kDebugLevelInfo
+// Modified for AirPlayServer: OutputDebugStringA for the narrow buffer (OutputDebugString is the wide function in this
+// build and read the buffer as UTF-16, past its end), nothing is printed when formatting fails, and va_end is called.
 static void syslog( int priority, const char * message, ...)
 {
     va_list args;
@@ -73,9 +88,20 @@ static void syslog( int priority, const char * message, ...)
     DWORD err = WSAGetLastError();
     (void) priority;
     va_start( args, message );
-    len = _vscprintf( message, args ) + 1;
-    buffer = malloc( len * sizeof(char) );
-    if ( buffer ) { vsnprintf( buffer, len, message, args ); OutputDebugString( buffer ); free( buffer ); }
+    len = _vscprintf( message, args );
+    va_end( args );
+    if ( len >= 0 )
+    {
+        buffer = malloc( (size_t) len + 1 );
+        if ( buffer )
+        {
+            va_start( args, message );
+            vsnprintf( buffer, (size_t) len + 1, message, args );
+            va_end( args );
+            OutputDebugStringA( buffer );
+            free( buffer );
+        }
+    }
     WSASetLastError( err );
 }
 #else
@@ -92,7 +118,14 @@ static void syslog( int priority, const char * message, ...)
 
 // <rdar://problem/4096913> Specifies how many times we'll try and connect to the server.
 
+// Modified for AirPlayServer: two tries on Windows instead of four. A refused loopback connect() takes about two
+// seconds there, so four tries with a second of sleep in between blocked the caller for about 11 seconds while the
+// Bonjour service was not listening. Two tries take about five, and the application retries on its own.
+#if defined(_WIN32)
+#define DNSSD_CLIENT_MAXTRIES 2
+#else
 #define DNSSD_CLIENT_MAXTRIES 4
+#endif
 
 // Uncomment the line below to use the old error return mechanism of creating a temporary named socket (e.g. in /var/tmp)
 //#define USE_NAMED_ERROR_RETURN_SOCKET 1
@@ -240,7 +273,8 @@ static int read_all(dnssd_sock_t sd, char *buf, int len)
         ssize_t num_read = recv(sd, buf, len, 0);
         // It is valid to get an interrupted system call error e.g., somebody attaching
         // in a debugger, retry without failing
-        if ((num_read < 0) && (errno == EINTR)) 
+        // Modified for AirPlayServer: dnssd_errno instead of errno, which Winsock's recv() does not set.
+        if ((num_read < 0) && (dnssd_errno == dnssd_EINTR))
         { 
             syslog(LOG_INFO, "dnssd_clientstub read_all: EINTR continue"); 
             continue; 
@@ -336,7 +370,14 @@ static int set_waitlimit(dnssd_sock_t sock, int timeout)
     int gDaemonErr = kDNSServiceErr_NoError;
 
     // To prevent stack corruption since select does not work with timeout if fds > FD_SETSIZE(1024)
+    // Modified for AirPlayServer: no FD_SETSIZE test on Windows. An fd_set is an array of socket handles there, not
+    // a bitmap indexed by descriptor, and handle values are nearly always above FD_SETSIZE (64), so the test skipped
+    // the timeout and the recv()/accept() that follows could block forever.
+#if defined(_WIN32)
+    if (!gDaemonErr)
+#else
     if (!gDaemonErr && sock < FD_SETSIZE)
+#endif
     {
         struct timeval tv;
         fd_set set;
@@ -496,12 +537,8 @@ static DNSServiceErrorType ConnectToServer(DNSServiceRef *ref, DNSServiceFlags f
     }
 
     #if defined(_WIN32)
-    if (!g_initWinsock)
-    {
-        WSADATA wsaData;
-        g_initWinsock = 1;
-        if (WSAStartup(MAKEWORD(2,2), &wsaData) != 0) { *ref = NULL; return kDNSServiceErr_ServiceNotRunning; }
-    }
+    // Modified for AirPlayServer: thread-safe one-time WSAStartup, see InitWinsock() above.
+    if (!InitOnceExecuteOnce(&g_initWinsock, InitWinsock, NULL, NULL)) { *ref = NULL; return kDNSServiceErr_ServiceNotRunning; }
     // <rdar://problem/4096913> If the system service is disabled, we only want to try to connect once
     if (IsSystemServiceDisabled()) 
         NumTries = DNSSD_CLIENT_MAXTRIES;
@@ -609,7 +646,7 @@ static DNSServiceErrorType ConnectToServer(DNSServiceRef *ref, DNSServiceFlags f
                 syslog(LOG_WARNING, "dnssd_clientstub ConnectToServer: connect()-> No of tries: %d", NumTries);
                 sleep(1); // Sleep a bit, then try again
                 #if defined(USE_TCP_LOOPBACK)
-                // Winsock cannot connect() again on a socket whose connection
+                // Modified for AirPlayServer: Winsock cannot connect() again on a socket whose connection
                 // attempt failed, so every retry on it fails. Use a fresh one.
                 dnssd_close(sdr->sockfd);
                 sdr->sockfd    = socket(AF_DNSSD, SOCK_STREAM, 0);
@@ -1487,7 +1524,8 @@ static void handle_addrinfo_response(DNSServiceOp *const sdr, const CallbackHead
             #endif
             sa4.sin_family = AF_INET;
             //  sin_port   = 0;
-            if (!cbh->cb_err) memcpy(&sa4.sin_addr, rdata, rdlen);
+            // Modified for AirPlayServer: rdlen comes from the daemon and was copied into the 4-byte field unchecked.
+            if (!cbh->cb_err && rdlen == sizeof(sa4.sin_addr)) memcpy(&sa4.sin_addr, rdata, rdlen);
         }
         else
         {
@@ -1499,7 +1537,8 @@ static void handle_addrinfo_response(DNSServiceOp *const sdr, const CallbackHead
             //  sin6_port     = 0;
             //  sin6_flowinfo = 0;
             //  sin6_scope_id = 0;
-            if (!cbh->cb_err)
+            // Modified for AirPlayServer: rdlen comes from the daemon and was copied into the 16-byte field unchecked.
+            if (!cbh->cb_err && rdlen == sizeof(sa6.sin6_addr))
             {
                 memcpy(&sa6.sin6_addr, rdata, rdlen);
                 if (IN6_IS_ADDR_LINKLOCAL(&sa6.sin6_addr)) sa6.sin6_scope_id = cbh->cb_interface;

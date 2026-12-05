@@ -26,6 +26,25 @@ AP_API void __cdecl ap_debug_write(const char* category, const char* text)
 	DebugLogger::Write(category, "%s", text != NULL ? text : "");
 }
 
+// Reads the service status once it has left any pending state, waiting up to
+// 5 seconds for that.
+static bool QuerySettledServiceStatus(SC_HANDLE service, SERVICE_STATUS* status)
+{
+	for (int i = 0; ; i++) {
+		if (!QueryServiceStatus(service, status)) {
+			return false;
+		}
+		bool pending = status->dwCurrentState == SERVICE_START_PENDING ||
+			status->dwCurrentState == SERVICE_STOP_PENDING ||
+			status->dwCurrentState == SERVICE_CONTINUE_PENDING ||
+			status->dwCurrentState == SERVICE_PAUSE_PENDING;
+		if (!pending || i >= 50) {
+			return true;
+		}
+		Sleep(100);
+	}
+}
+
 AP_API int __cdecl ap_check_bonjour(unsigned long* error)
 {
 	if (error != NULL) {
@@ -36,27 +55,44 @@ AP_API int __cdecl ap_check_bonjour(unsigned long* error)
 		return AP_BONJOUR_OK;
 	}
 
-	// SERVICE_START requires admin rights; fall back to query-only so a
-	// permission failure is not reported as "not installed".
-	bool canStart = true;
-	SC_HANDLE service = OpenServiceW(manager, L"Bonjour Service",
-		SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_PAUSE_CONTINUE);
-	if (service == NULL) {
-		canStart = false;
-		service = OpenServiceW(manager, L"Bonjour Service", SERVICE_QUERY_STATUS);
+	// Starting or resuming the service needs rights many accounts lack. Ask
+	// for less each time, so that an account that may only start the service
+	// can still do that.
+	static const DWORD accessLevels[] = {
+		SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_PAUSE_CONTINUE,
+		SERVICE_QUERY_STATUS | SERVICE_START,
+		SERVICE_QUERY_STATUS | SERVICE_PAUSE_CONTINUE,
+		SERVICE_QUERY_STATUS,
+	};
+	SC_HANDLE service = NULL;
+	DWORD access = 0;
+	DWORD openError = ERROR_SUCCESS;
+	for (DWORD level : accessLevels) {
+		service = OpenServiceW(manager, L"Bonjour Service", level);
+		if (service != NULL) {
+			access = level;
+			break;
+		}
+		openError = GetLastError();
+		if (openError != ERROR_ACCESS_DENIED) {
+			break;
+		}
 	}
 	if (service == NULL) {
 		CloseServiceHandle(manager);
-		return AP_BONJOUR_MISSING;
+		// Any other failure says nothing about Bonjour, so the receiver gets
+		// to try; it reports a start failure of its own.
+		return openError == ERROR_SERVICE_DOES_NOT_EXIST ? AP_BONJOUR_MISSING : AP_BONJOUR_OK;
 	}
 
 	int result = AP_BONJOUR_OK;
 	SERVICE_STATUS status = {};
-	if (QueryServiceStatus(service, &status) &&
+	if (QuerySettledServiceStatus(service, &status) &&
 		(status.dwCurrentState == SERVICE_STOPPED || status.dwCurrentState == SERVICE_PAUSED)) {
-		if (!canStart) {
+		bool paused = status.dwCurrentState == SERVICE_PAUSED;
+		if ((access & (paused ? SERVICE_PAUSE_CONTINUE : SERVICE_START)) == 0) {
 			result = AP_BONJOUR_STOPPED;
-		} else if (status.dwCurrentState == SERVICE_PAUSED
+		} else if (paused
 			? !ControlService(service, SERVICE_CONTROL_CONTINUE, &status)
 			: !StartServiceW(service, 0, NULL)) {
 			DWORD startError = GetLastError();
@@ -66,14 +102,13 @@ AP_API int __cdecl ap_check_bonjour(unsigned long* error)
 					*error = startError;
 				}
 			}
-		} else {
-			// Wait up to 5 seconds for it to reach SERVICE_RUNNING
-			for (int i = 0; i < 50; i++) {
-				Sleep(100);
-				if (QueryServiceStatus(service, &status) &&
-					status.dwCurrentState == SERVICE_RUNNING) {
-					break;
-				}
+		} else if (QuerySettledServiceStatus(service, &status) &&
+			(status.dwCurrentState == SERVICE_STOPPED || status.dwCurrentState == SERVICE_PAUSED)) {
+			// It was started and gave up again. A service that is still
+			// starting counts as available: the receiver retries on its own.
+			result = AP_BONJOUR_START_FAILED;
+			if (error != NULL) {
+				*error = status.dwWin32ExitCode;
 			}
 		}
 	}
@@ -93,8 +128,23 @@ AP_API void __cdecl ap_get_monitor_size(HWND window, int* width, int* height)
 	unsigned int monitorWidth = 0;
 	unsigned int monitorHeight = 0;
 	CSDLPlayer::getMonitorSize(window, monitorWidth, monitorHeight);
-	*width = (int)monitorWidth;
-	*height = (int)monitorHeight;
+	if (width != NULL) {
+		*width = (int)monitorWidth;
+	}
+	if (height != NULL) {
+		*height = (int)monitorHeight;
+	}
+}
+
+// A receiver thread stuck in a hung Bonjour call still references the player,
+// which is then left allocated.
+static void DestroyPlayer()
+{
+	g_player->stop();
+	if (g_player->canDestroy()) {
+		delete g_player;
+	}
+	g_player = NULL;
 }
 
 AP_API int __cdecl ap_start(HWND topLevel, const ApCallbacks* callbacks, const ApConfig* config)
@@ -107,8 +157,7 @@ AP_API int __cdecl ap_start(HWND topLevel, const ApCallbacks* callbacks, const A
 	g_player = new CSDLPlayer();
 	if (!g_player->start(topLevel, *callbacks, *config)) {
 		DebugLogger::Write("startup", "player initialization failed");
-		delete g_player;
-		g_player = NULL;
+		DestroyPlayer();
 		return 0;
 	}
 	return 1;
@@ -178,11 +227,9 @@ AP_API void __cdecl ap_get_stats(ApStats* stats)
 	g_player->getStats(stats);
 }
 
-AP_API void __cdecl ap_pin_answer(int generation, int allow)
+AP_API int __cdecl ap_pin_answer(int generation, int allow)
 {
-	if (g_player != NULL) {
-		g_player->answerPinApproval((LONG)generation, allow != 0);
-	}
+	return g_player != NULL && g_player->answerPinApproval((LONG)generation, allow != 0) ? 1 : 0;
 }
 
 AP_API void __cdecl ap_pin_dismiss(int generation)
@@ -195,13 +242,7 @@ AP_API void __cdecl ap_pin_dismiss(int generation)
 AP_API void __cdecl ap_stop(void)
 {
 	if (g_player != NULL) {
-		g_player->stop();
-		// A receiver thread stuck in a hung Bonjour call still references the
-		// player; the process is exiting, so leave it allocated.
-		if (g_player->canDestroy()) {
-			delete g_player;
-		}
-		g_player = NULL;
+		DestroyPlayer();
 	}
 	DebugLogger::Stop();
 }

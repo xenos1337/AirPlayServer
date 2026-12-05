@@ -1,13 +1,17 @@
 #pragma once
 #include <Windows.h>
 
+// Holds a slim lock for the lifetime of the object. The lock is not
+// recursive.
 class CAutoLock
 {
 public:
-	CAutoLock(HANDLE mutex, const char* name = NULL);
-	~CAutoLock();
+	explicit CAutoLock(SRWLOCK& lock) : m_lock(lock) { AcquireSRWLockExclusive(&m_lock); }
+	~CAutoLock() { ReleaseSRWLockExclusive(&m_lock); }
 
 private:
-	HANDLE m_mutex;
-};
+	CAutoLock(const CAutoLock&);
+	CAutoLock& operator=(const CAutoLock&);
 
+	SRWLOCK& m_lock;
+};

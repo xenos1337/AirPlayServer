@@ -1,38 +1,60 @@
 #include "Airplay2Head.h"
 #include "FgAirplayServer.h"
+#include <new>
 
-void* fgServerStart(const char serverName[AIRPLAY_NAME_LEN], 
+// Why the latest start on this thread failed.
+static thread_local int t_lastStartError = FG_SERVER_OK;
+
+static void* startServer(const char* serverName,
 	unsigned int raopPort, unsigned int airplayPort,
-	IAirServerCallback* callback, const char* password)
+	IAirServerCallback* callback, const char* password,
+	unsigned int displayWidth, unsigned int displayHeight, bool compressedOnly)
 {
-	return fgServerStartWithDisplay(serverName, raopPort, airplayPort,
-		callback, password, 1920, 1080);
+	int error = FG_SERVER_ERROR_OTHER;
+	try {
+		FgAirplayServer* pServer = new (std::nothrow) FgAirplayServer();
+		if (pServer != NULL) {
+			error = callback != NULL
+				? pServer->start(serverName, raopPort, airplayPort, callback, password,
+					displayWidth, displayHeight, compressedOnly)
+				: FG_SERVER_ERROR_OTHER;
+			if (error == FG_SERVER_OK) {
+				t_lastStartError = FG_SERVER_OK;
+				return pServer;
+			}
+			delete pServer;
+		}
+	} catch (...) {
+		error = FG_SERVER_ERROR_OTHER;
+	}
+	t_lastStartError = error;
+	return NULL;
 }
 
-void* fgServerStartWithDisplay(const char serverName[AIRPLAY_NAME_LEN],
+void* fgServerStartWithDisplay(const char* serverName,
 	unsigned int raopPort, unsigned int airplayPort,
 	IAirServerCallback* callback, const char* password,
 	unsigned int displayWidth, unsigned int displayHeight)
 {
-	FgAirplayServer* pServer = new FgAirplayServer();
-	if (pServer->start(serverName, raopPort, airplayPort, callback, password,
-		displayWidth, displayHeight) != 0) {
-		delete pServer;
-		return NULL;
-	}
-	return pServer;
+	return startServer(serverName, raopPort, airplayPort, callback, password,
+		displayWidth, displayHeight, false);
 }
 
-void* fgServerStartHeadless(const char serverName[AIRPLAY_NAME_LEN],
+void* fgServerStartHeadless(const char* serverName,
 	unsigned int raopPort, unsigned int airplayPort,
 	IAirServerCallback* callback)
 {
-	FgAirplayServer* pServer = new FgAirplayServer();
-	if (pServer->start(serverName, raopPort, airplayPort, callback, NULL, 1920, 1080, true) != 0) {
-		delete pServer;
-		return NULL;
-	}
-	return pServer;
+	return startServer(serverName, raopPort, airplayPort, callback, NULL, 1920, 1080, true);
+}
+
+int fgServerLastStartError(void)
+{
+	return t_lastStartError;
+}
+
+int fgServerGetHealth(void* handle)
+{
+	return handle != NULL ? ((FgAirplayServer*)handle)->health() : FG_SERVER_ERROR_OTHER;
 }
 
 void fgServerStop(void* handle) 
@@ -42,7 +64,6 @@ void fgServerStop(void* handle)
 		pServer->stop();
 
 		delete pServer;
-		pServer = NULL;
 	}
 }
 
@@ -53,17 +74,14 @@ void fgServerDisconnect(void* handle)
 	}
 }
 
+void fgServerRevokePinApproval(void* handle)
+{
+	if (handle != NULL) {
+		((FgAirplayServer*)handle)->revokePinApproval();
+	}
+}
+
 int fgServerRemoteCommand(void* handle, const char* command)
 {
 	return handle != NULL && ((FgAirplayServer*)handle)->sendRemoteCommand(command) ? 1 : 0;
-}
-
-float fgServerScale(void* handle, float fRatio)
-{
-	if (handle != NULL) {
-		FgAirplayServer* pServer = (FgAirplayServer*)handle;
-		return pServer->setScale(fRatio);
-	}
-
-	return 1.0f;
 }

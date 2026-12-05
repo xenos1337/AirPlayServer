@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+/* Modified for AirPlayServer. Every change is marked with a "Modified for AirPlayServer" comment. */
+
 %{
 #include <stdio.h>
 #include <stdlib.h>
@@ -245,6 +247,7 @@ zone_set:
 				YYABORT;
 				}
 
+			/* Modified for AirPlayServer: the name and key copies are bounded and always terminated. */
 			strncpy( zoneSpec->name, $2, sizeof( zoneSpec->name ) - 1 );
 			zoneSpec->name[sizeof( zoneSpec->name ) - 1] = '\0';
 			zoneSpec->type = g_zoneSpec.type;
@@ -269,6 +272,7 @@ zone_set:
 				YYABORT;
 				}
 
+			/* Modified for AirPlayServer: the name and key copies are bounded and always terminated. */
 			strncpy( zoneSpec->name, $2, sizeof( zoneSpec->name ) - 1 );
 			zoneSpec->name[sizeof( zoneSpec->name ) - 1] = '\0';
 			zoneSpec->type = g_zoneSpec.type;

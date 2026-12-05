@@ -17,15 +17,20 @@
 
 typedef struct http_request_s http_request_t;
 
+/* Largest request body that is accepted; a request that declares or sends
+ * more is a parse error. */
+#define HTTP_REQUEST_MAX_BODY (8 * 1024 * 1024)
 
 http_request_t *http_request_init(void);
 
+/* Feeds received bytes to the parser and returns how many it consumed. It
+ * stops at the end of the request, so the rest of data belongs to the next
+ * one. */
 int http_request_add_data(http_request_t *request, const char *data, int datalen);
 int http_request_is_complete(http_request_t *request);
 int http_request_has_error(http_request_t *request);
 
 const char *http_request_get_error_name(http_request_t *request);
-const char *http_request_get_error_description(http_request_t *request);
 const char *http_request_get_method(http_request_t *request);
 const char *http_request_get_url(http_request_t *request);
 const char *http_request_get_protocol(http_request_t *request);

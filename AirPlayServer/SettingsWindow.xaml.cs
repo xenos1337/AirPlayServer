@@ -1,8 +1,10 @@
 using System;
+using System.Globalization;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 
 namespace AirPlayServer;
 
@@ -12,7 +14,6 @@ public partial class SettingsWindow : Window
 {
     private readonly Settings settings;
     private readonly Action applySettings;
-    private string acceptedName;
     private bool suppressEvents = true;
 
     internal unsafe SettingsWindow(Settings settings, string hostName, nint mainWindow, Action applySettings)
@@ -24,13 +25,16 @@ public partial class SettingsWindow : Window
         int monitorWidth;
         int monitorHeight;
         Native.GetMonitorSize(mainWindow, &monitorWidth, &monitorHeight);
-        MatchMonitorItem.Content = $"Match monitor ({monitorWidth} x {monitorHeight})";
+        MatchMonitorItem.Content = $"Match monitor ({monitorWidth} × {monitorHeight})";
 
-        acceptedName = settings.ReceiverName(hostName);
-        NameBox.Text = acceptedName;
+        string defaultName = Settings.DefaultReceiverName(hostName);
+        NameDescription.Text = "Shown in Screen Mirroring. An empty box means " +
+            (defaultName == hostName ? $"the PC name, {hostName}." : $"{defaultName}.") +
+            " Changes apply automatically when disconnected.";
+        NameBox.Text = settings.DeviceName;
         ResolutionCombo.SelectedIndex = settings.MatchReceiverMonitor ? 0 : 1;
-        WidthBox.Text = settings.CustomWidth.ToString();
-        HeightBox.Text = settings.CustomHeight.ToString();
+        WidthBox.Text = $"{settings.CustomWidth}";
+        HeightBox.Text = $"{settings.CustomHeight}";
         AutoFullscreenCheck.IsChecked = settings.AutoFullscreenOnConnect;
         MinimizeOnCloseCheck.IsChecked = settings.MinimizeOnClose;
         HideOnDisconnectCheck.IsChecked = settings.HideToTrayOnDisconnect;
@@ -43,9 +47,16 @@ public partial class SettingsWindow : Window
             : "Looks for new releases on GitHub once a day. Development builds are not checked.";
         suppressEvents = false;
         UpdateVisibility();
+        UpdateSizeHint();
     }
 
     public bool QuitRequested { get; private set; }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        Win32.RemoveMinimizeAndMaximize(new WindowInteropHelper(this).Handle);
+    }
 
     protected override void OnClosed(EventArgs e)
     {
@@ -63,25 +74,29 @@ public partial class SettingsWindow : Window
         HidePinCard.Visibility = settings.RequirePin ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // The text is never changed from here, so typing through an input method
+    // is not disturbed. A name the receiver cannot use gets a hint and is not
+    // applied; the last good one stays in effect.
     private void NameBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (suppressEvents)
         {
             return;
         }
-        string text = NameBox.Text;
-        if (!Native.IsValidName(text) || Encoding.UTF8.GetByteCount(text) > Settings.MaxNameBytes)
+        string name = string.IsNullOrWhiteSpace(NameBox.Text) ? "" : NameBox.Text;
+        string? problem = name.Length == 0 ? null
+            : Encoding.UTF8.GetByteCount(name) > Native.NameMaxBytes
+                ? $"Too long. A name can have {Native.NameMaxBytes} plain letters, or fewer with accents, " +
+                    "other scripts or emoji."
+            : !Native.IsValidName(name) ? "Not supported. A name cannot contain Chinese or control characters."
+            : null;
+        NameHint.Text = problem == null ? "" : $"{problem} The receiver keeps its current name.";
+        NameHint.Visibility = problem != null ? Visibility.Visible : Visibility.Collapsed;
+        if (problem != null || name == settings.DeviceName)
         {
-            // Reject the edit, as typing an unsupported character did before.
-            int caret = Math.Max(0, NameBox.CaretIndex - (text.Length - acceptedName.Length));
-            suppressEvents = true;
-            NameBox.Text = acceptedName;
-            suppressEvents = false;
-            NameBox.CaretIndex = Math.Min(caret, acceptedName.Length);
             return;
         }
-        acceptedName = text;
-        settings.DeviceName = text;
+        settings.DeviceName = name;
         applySettings();
     }
 
@@ -98,13 +113,34 @@ public partial class SettingsWindow : Window
 
     private void Digits_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        foreach (char c in e.Text)
+        e.Handled = !IsDigits(e.Text);
+    }
+
+    private void Digits_Pasting(object sender, DataObjectPastingEventArgs e)
+    {
+        if (e.DataObject.GetData(DataFormats.UnicodeText) is not string text || !IsDigits(text))
+        {
+            e.CancelCommand();
+        }
+    }
+
+    private static bool IsDigits(string text)
+    {
+        foreach (char c in text)
         {
             if (!char.IsAsciiDigit(c))
             {
-                e.Handled = true;
-                return;
+                return false;
             }
+        }
+        return true;
+    }
+
+    private void Size_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!suppressEvents)
+        {
+            UpdateSizeHint();
         }
     }
 
@@ -121,15 +157,22 @@ public partial class SettingsWindow : Window
         CommitCustomSize();
     }
 
+    // Says what can be entered, and warns while what is there is not it.
+    private void UpdateSizeHint()
+    {
+        bool valid = TryReadCustomSize(out _, out _);
+        string range = $"Width {Settings.MinReceiverWidth}–{Settings.MaxReceiverWidth} and height " +
+            $"{Settings.MinReceiverHeight}–{Settings.MaxReceiverHeight} pixels, even numbers.";
+        SizeHint.Text = valid ? range : $"Not applied. {range}";
+        SizeHint.Style = (Style)FindResource(valid ? "Description" : "Warning");
+    }
+
+    // Only a complete, valid pair is applied. Anything else stays in the boxes
+    // for the user to finish and changes nothing.
     private void CommitCustomSize()
     {
-        int width = ParseDimension(WidthBox.Text, settings.CustomWidth,
-            Settings.MinReceiverWidth, Settings.MaxReceiverWidth);
-        int height = ParseDimension(HeightBox.Text, settings.CustomHeight,
-            Settings.MinReceiverHeight, Settings.MaxReceiverHeight);
-        WidthBox.Text = width.ToString();
-        HeightBox.Text = height.ToString();
-        if (width == settings.CustomWidth && height == settings.CustomHeight)
+        if (!TryReadCustomSize(out int width, out int height) ||
+            (width == settings.CustomWidth && height == settings.CustomHeight))
         {
             return;
         }
@@ -138,9 +181,17 @@ public partial class SettingsWindow : Window
         applySettings();
     }
 
-    private static int ParseDimension(string text, int current, int minimum, int maximum)
+    private bool TryReadCustomSize(out int width, out int height)
     {
-        return int.TryParse(text, out int value) ? Settings.ClampReceiverDimension(value, minimum, maximum) : current;
+        height = 0;
+        return TryReadDimension(WidthBox.Text, Settings.MinReceiverWidth, Settings.MaxReceiverWidth, out width) &&
+            TryReadDimension(HeightBox.Text, Settings.MinReceiverHeight, Settings.MaxReceiverHeight, out height);
+    }
+
+    private static bool TryReadDimension(string text, int minimum, int maximum, out int value)
+    {
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) &&
+            value >= minimum && value <= maximum && value % 2 == 0;
     }
 
     private void Option_Click(object sender, RoutedEventArgs e)

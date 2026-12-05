@@ -16,7 +16,11 @@
 #include <string.h>
 #include <assert.h>
 
-#include "compat.h"
+#include "netutils.h"
+
+#ifdef WIN32
+#include <mstcpip.h>
+#endif
 
 int
 netutils_init()
@@ -35,6 +39,7 @@ netutils_init()
 	if (LOBYTE(wsaData.wVersion) != 2 ||
 	    HIBYTE(wsaData.wVersion) != 2) {
 		/* Version mismatch, requested version not found */
+		WSACleanup();
 		return -1;
 	}
 #endif
@@ -81,7 +86,53 @@ netutils_get_address(void *sockaddr, int *length)
 	return NULL;
 }
 
+void
+netutils_no_inherit(socket_handle_t socket_fd)
+{
+#ifdef WIN32
+	SetHandleInformation((HANDLE)socket_fd, HANDLE_FLAG_INHERIT, 0);
+#else
+	(void)socket_fd;
+#endif
+}
+
+void
+netutils_set_keepalive(socket_handle_t socket_fd, unsigned int idle_ms, unsigned int interval_ms)
+{
+	int enabled = 1;
+
+	setsockopt(socket_fd, SOL_SOCKET, SO_KEEPALIVE, (const char *)&enabled, sizeof(enabled));
+#ifdef WIN32
+	{
+		struct tcp_keepalive settings;
+		DWORD bytes_returned = 0;
+
+		settings.onoff = 1;
+		settings.keepalivetime = idle_ms;
+		settings.keepaliveinterval = interval_ms;
+		WSAIoctl(socket_fd, SIO_KEEPALIVE_VALS, &settings, sizeof(settings),
+			NULL, 0, &bytes_returned, NULL, NULL);
+	}
+#else
+	(void)idle_ms;
+	(void)interval_ms;
+#endif
+}
+
 int
+netutils_same_address(const struct sockaddr_storage *first, const struct sockaddr_storage *second)
+{
+	unsigned char *first_address, *second_address;
+	int first_length = 0, second_length = 0;
+
+	first_address = netutils_get_address((void *)first, &first_length);
+	second_address = netutils_get_address((void *)second, &second_length);
+	return first_address != NULL && second_address != NULL &&
+		first_length == second_length &&
+		memcmp(first_address, second_address, (size_t)first_length) == 0;
+}
+
+socket_handle_t
 netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
 {
 	int family = use_ipv6 ? AF_INET6 : AF_INET;
@@ -90,21 +141,29 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
 
 	struct sockaddr_storage saddr;
 	socklen_t socklen;
-	int server_fd;
+	socket_handle_t server_fd;
 	int ret;
-	int reuseaddr = 1;
 
 	assert(port);
 
 	server_fd = socket(family, type, proto);
-	if (server_fd == -1) {
+	if (server_fd == SOCKET_HANDLE_INVALID) {
 		goto cleanup;
 	}
+	netutils_no_inherit(server_fd);
 
-	ret = setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuseaddr, sizeof (reuseaddr));
-	if (ret == -1) {
-		goto cleanup;
+#ifndef WIN32
+	{
+		/* Lets a restarted server bind while old connections are in
+		 * TIME_WAIT. On Windows the same option would let any other program
+		 * bind the port as well, so a port that is in use would go unnoticed. */
+		int reuseaddr = 1;
+		ret = setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuseaddr, sizeof (reuseaddr));
+		if (ret == -1) {
+			goto cleanup;
+		}
 	}
+#endif
 
 	memset(&saddr, 0, sizeof(saddr));
 	if (use_ipv6) {
@@ -157,11 +216,11 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
 
 	cleanup:
 	ret = SOCKET_GET_ERROR();
-	if (server_fd != -1) {
+	if (server_fd != SOCKET_HANDLE_INVALID) {
 		closesocket(server_fd);
 	}
 	SOCKET_SET_ERROR(ret);
-	return -1;
+	return SOCKET_HANDLE_INVALID;
 }
 
 // src是ip地址
@@ -194,7 +253,7 @@ netutils_parse_address(int family, const char *src, void *dst, int dstlen)
 	for (ptr=result; ptr!=NULL; ptr=ptr->ai_next) {
 		if (family == ptr->ai_family && (unsigned int)dstlen >= ptr->ai_addrlen) {
 			memcpy(dst, ptr->ai_addr, ptr->ai_addrlen);
-			length = ptr->ai_addrlen;
+			length = (int)ptr->ai_addrlen;
 			break;
 		}
 	}

@@ -28,20 +28,9 @@ extern "C"
 {
 #endif
 
-#ifdef _MSC_VER
-    typedef __int8 int8_t;
-    typedef __int16 int16_t;
-    typedef __int32 int32_t;
-    typedef __int64 int64_t;
-
-    typedef unsigned __int8 uint8_t;
-    typedef unsigned __int16 uint16_t;
-    typedef unsigned __int32 uint32_t;
-    typedef unsigned __int64 uint64_t;
-
-#else
+/* Modified for AirPlayServer: binary property lists only (the XML functions
+ * are removed), and the integer types come from <stdint.h>. */
 #include <stdint.h>
-#endif
 
 #ifdef __llvm__
   #if defined(__has_extension)
@@ -566,16 +555,6 @@ extern "C"
      ********************************************/
 
     /**
-     * Export the #plist_t structure to XML format.
-     *
-     * @param plist the root node to export
-     * @param plist_xml a pointer to a C-string. This function allocates the memory,
-     *            caller is responsible for freeing it. Data is UTF-8 encoded.
-     * @param length a pointer to an uint32_t variable. Represents the length of the allocated buffer.
-     */
-    void plist_to_xml(plist_t plist, char **plist_xml, uint32_t * length);
-
-    /**
      * Export the #plist_t structure to binary format.
      *
      * @param plist the root node to export
@@ -586,33 +565,15 @@ extern "C"
     void plist_to_bin(plist_t plist, char **plist_bin, uint32_t * length);
 
     /**
-     * Import the #plist_t structure from XML format.
-     *
-     * @param plist_xml a pointer to the xml buffer.
-     * @param length length of the buffer to read.
-     * @param plist a pointer to the imported plist.
-     */
-    void plist_from_xml(const char *plist_xml, uint32_t length, plist_t * plist);
-
-    /**
      * Import the #plist_t structure from binary format.
      *
-     * @param plist_bin a pointer to the xml buffer.
+     * @param plist_bin a pointer to the binary buffer.
      * @param length length of the buffer to read.
-     * @param plist a pointer to the imported plist.
+     * @param plist a pointer to the imported plist; set to NULL when the
+     *            buffer is not a valid binary plist, nests deeper than 32
+     *            levels or holds more than 16384 nodes.
      */
     void plist_from_bin(const char *plist_bin, uint32_t length, plist_t * plist);
-
-    /**
-     * Import the #plist_t structure from memory data.
-     * This method will look at the first bytes of plist_data
-     * to determine if plist_data contains a binary or XML plist.
-     *
-     * @param plist_data a pointer to the memory buffer containing plist data.
-     * @param length length of the buffer to read.
-     * @param plist a pointer to the imported plist.
-     */
-    void plist_from_memory(const char *plist_data, uint32_t length, plist_t * plist);
 
     /**
      * Test if in-memory plist data is binary or XML

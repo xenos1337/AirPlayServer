@@ -33,6 +33,8 @@
 
         <!-- The Fluent theme has toggle switch brushes but no switch style. -->
         <Style x:Key="ToggleSwitch" TargetType="CheckBox">
+            <!-- Without this a custom style gets the classic dotted rectangle. -->
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
@@ -48,12 +50,21 @@
                                 <Ellipse x:Name="Knob" Width="12" Height="12" Margin="4,0" HorizontalAlignment="Left"
                                          Fill="{DynamicResource ToggleSwitchKnobFillOff}"/>
                             </Border>
-                            <ContentPresenter Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                            <ContentPresenter x:Name="Label" Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0"/>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <!-- A switch without a label ends at its track, in line with other right-aligned controls. -->
+                            <Trigger Property="HasContent" Value="False">
+                                <Setter TargetName="Label" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOffPointerOver}"/>
                                 <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPointerOver}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource ControlAltFillColorQuarternaryBrush}"/>
+                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOffPressed}"/>
+                                <Setter TargetName="Knob" Property="Width" Value="16"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOn}"/>
@@ -68,6 +79,14 @@
                                 </MultiTrigger.Conditions>
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource ToggleSwitchFillOnPointerOver}"/>
                                 <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPointerOver}"/>
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsPressed" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentFillColorTertiaryBrush}"/>
+                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ToggleSwitchKnobFillOnPressed}"/>
                             </MultiTrigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.4"/>

@@ -30,9 +30,6 @@
     <ClCompile Include="src\Airplay2Export.cpp">
       <Filter>src</Filter>
     </ClCompile>
-    <ClCompile Include="src\CAutoLock.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="FgAirplayChannel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

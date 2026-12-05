@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 
 namespace AirPlayServer;
@@ -12,24 +10,20 @@ public partial class UpdateWindow : Window
     {
         pageUrl = update.PageUrl;
         InitializeComponent();
-        TitleText.Text = $"AirPlay Server {update.Version} is available";
+        TitleText.Text = $"{App.ProductName} {update.Version} is available";
         DetailText.Text = $"You have version {UpdateChecker.CurrentVersion}. " +
             "Update opens the release page, where you can download the new version.";
     }
 
-    // Closing the window without choosing asks again on the next check.
+    // Later, Esc and the title bar leave this unset; the next check asks again.
     public bool Ignored { get; private set; }
 
     private void Update_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            Process.Start(new ProcessStartInfo(pageUrl) { UseShellExecute = true });
-        }
-        catch (Win32Exception)
+        if (!App.OpenExternal(pageUrl))
         {
             MessageBox.Show(this, $"Could not open the release page. Download the update from:\n\n{pageUrl}",
-                "AirPlay Server", MessageBoxButton.OK, MessageBoxImage.Warning);
+                App.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         Close();
     }

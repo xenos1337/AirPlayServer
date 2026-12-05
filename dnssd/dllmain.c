@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+// Modified for AirPlayServer. Every change is marked with a "Modified for AirPlayServer" comment.
+
 #include <windows.h>
 #include <DebugServices.h>
 #include <stdlib.h>
@@ -39,6 +41,8 @@ BOOL APIENTRY	DllMain( HANDLE inModule, DWORD inReason, LPVOID inReserved )
 BOOL
 IsSystemServiceDisabled()
 {
+	// Modified for AirPlayServer: ENUM_SERVICE_STATUSA and EnumServicesStatusA are named explicitly. The generic
+	// names are the wide versions in this Unicode build, while the service name is compared as a narrow string.
 	ENUM_SERVICE_STATUSA	*	lpService = NULL;
 	SC_HANDLE					sc;
 	BOOL							ret = FALSE;

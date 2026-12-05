@@ -31,115 +31,31 @@
     <Filter Include="alac">
       <UniqueIdentifier>{203c9b8a-75c0-4293-a2ba-631dd4b139de}</UniqueIdentifier>
     </Filter>
-    <Filter Include="airplay">
-      <UniqueIdentifier>{c9a139b4-92b2-415d-83b0-12f4c5e23244}</UniqueIdentifier>
-    </Filter>
     <Filter Include="include">
       <UniqueIdentifier>{5618df88-453e-4b2f-bae7-bcc0ac40d717}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="lib\crypto\bigint.h">
-      <Filter>crypto</Filter>
+    <ClInclude Include="include\airplay.h">
+      <Filter>include</Filter>
     </ClInclude>
-    <ClInclude Include="lib\crypto\bigint_impl.h">
-      <Filter>crypto</Filter>
+    <ClInclude Include="include\dnssd.h">
+      <Filter>include</Filter>
     </ClInclude>
-    <ClInclude Include="lib\crypto\config.h">
-      <Filter>crypto</Filter>
+    <ClInclude Include="include\raop.h">
+      <Filter>include</Filter>
     </ClInclude>
-    <ClInclude Include="lib\crypto\crypto.h">
-      <Filter>crypto</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\crypto\os_port.h">
-      <Filter>crypto</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\curve25519\curve25519.h">
-      <Filter>curve25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\ed25519\ed25519.h">
-      <Filter>ed25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\ed25519\fe.h">
-      <Filter>ed25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\ed25519\fixedint.h">
-      <Filter>ed25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\ed25519\ge.h">
-      <Filter>ed25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\ed25519\precomp_data.h">
-      <Filter>ed25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\ed25519\sc.h">
-      <Filter>ed25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\ed25519\sha512.h">
-      <Filter>ed25519</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\playfair\omg_hax.h">
-      <Filter>playfair</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\playfair\playfair.h">
-      <Filter>playfair</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\aes.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\aes.hpp">
-      <Filter>airplay</Filter>
+    <ClInclude Include="include\stream.h">
+      <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="lib\aes_ctr.h">
-      <Filter>airplay</Filter>
+      <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="lib\byteutils.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\compat.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\fairplay.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\global.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\http_parser.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\http_request.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\http_response.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\httpd.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\logger.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\memalign.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\mirror_buffer.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\netutils.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\pairing.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-	<ClInclude Include="lib\pinpair.h">
-	  <Filter>airplay</Filter>
-	</ClInclude>
-    <ClInclude Include="lib\plist.h">
-      <Filter>airplay</Filter>
+    <ClInclude Include="lib\airplay_handlers.h">
+      <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="lib\alac_decoder.h">
-      <Filter>airplay</Filter>
+      <Filter>alac</Filter>
     </ClInclude>
     <ClInclude Include="lib\alac\ALACAudioTypes.h">
       <Filter>alac</Filter>
@@ -162,63 +78,177 @@
     <ClInclude Include="lib\alac\matrixlib.h">
       <Filter>alac</Filter>
     </ClInclude>
-    <ClInclude Include="lib\raop_buffer.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\raop_handlers.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\raop_rtp.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\raop_rtp_mirror.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\sockets.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\threads.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="include\airplay.h">
-      <Filter>include</Filter>
-    </ClInclude>
-    <ClInclude Include="include\dnssd.h">
-      <Filter>include</Filter>
-    </ClInclude>
-    <ClInclude Include="include\raop.h">
-      <Filter>include</Filter>
-    </ClInclude>
-    <ClInclude Include="include\stream.h">
-      <Filter>include</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\dnssdint.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\utils.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\rsakey.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\sdp.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\digest.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\rsapem.h">
-      <Filter>airplay</Filter>
-    </ClInclude>
-    <ClInclude Include="lib\base64.h">
+    <ClInclude Include="lib\byteutils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="lib\airplay_handlers.h">
-      <Filter>airplay</Filter>
+    <ClInclude Include="lib\compat.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\crypto\bigint.h">
+      <Filter>crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\crypto\bigint_impl.h">
+      <Filter>crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\crypto\config.h">
+      <Filter>crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\crypto\crypto.h">
+      <Filter>crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\crypto\os_port.h">
+      <Filter>crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\curve25519\curve25519.h">
+      <Filter>curve25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\digest.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\dnssdint.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\ed25519\ed25519.h">
+      <Filter>ed25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\ed25519\fe.h">
+      <Filter>ed25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\ed25519\fixedint.h">
+      <Filter>ed25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\ed25519\ge.h">
+      <Filter>ed25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\ed25519\precomp_data.h">
+      <Filter>ed25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\ed25519\sc.h">
+      <Filter>ed25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\ed25519\sha512.h">
+      <Filter>ed25519</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\fairplay.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\global.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\httpd.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\http_parser.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\http_request.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\http_response.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\logger.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\mirror_buffer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\netutils.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\pairing.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\pinpair.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\playfair\omg_hax.h">
+      <Filter>playfair</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\playfair\playfair.h">
+      <Filter>playfair</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\bytearray.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\hashtable.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\list.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\node.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\node_list.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\object.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\plist.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\plist\plist.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\plist\ptrarray.h">
+      <Filter>plist</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\raop_buffer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\raop_handlers.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\raop_rtp.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\raop_rtp_mirror.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\sockets.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\threads.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="lib\utils.h">
+      <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="airplay2.cpp">
+    <ClCompile Include="compat.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\aes_ctr.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\airplay.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac_decoder.cpp">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ALACBitUtilities.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ALACDecoder.cpp">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\EndianPortable.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\ag_dec.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\dp_dec.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\alac\matrix_dec.c">
+      <Filter>alac</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\byteutils.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="lib\crypto\aes.c">
@@ -242,6 +272,12 @@
     <ClCompile Include="lib\curve25519\curve25519-donna.c">
       <Filter>curve25519</Filter>
     </ClCompile>
+    <ClCompile Include="lib\digest.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\dnssd.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="lib\ed25519\add_scalar.c">
       <Filter>ed25519</Filter>
     </ClCompile>
@@ -251,10 +287,10 @@
     <ClCompile Include="lib\ed25519\ge.c">
       <Filter>ed25519</Filter>
     </ClCompile>
-    <ClCompile Include="lib\ed25519\key_exchange.c">
+    <ClCompile Include="lib\ed25519\keypair.c">
       <Filter>ed25519</Filter>
     </ClCompile>
-    <ClCompile Include="lib\ed25519\keypair.c">
+    <ClCompile Include="lib\ed25519\key_exchange.c">
       <Filter>ed25519</Filter>
     </ClCompile>
     <ClCompile Include="lib\ed25519\sc.c">
@@ -272,6 +308,36 @@
     <ClCompile Include="lib\ed25519\verify.c">
       <Filter>ed25519</Filter>
     </ClCompile>
+    <ClCompile Include="lib\fairplay_playfair.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\httpd.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\http_parser.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\http_request.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\http_response.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\logger.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\mirror_buffer.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\netutils.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\pairing.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\pinpair.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="lib\playfair\hand_garble.c">
       <Filter>playfair</Filter>
     </ClCompile>
@@ -287,127 +353,50 @@
     <ClCompile Include="lib\playfair\sap_hash.c">
       <Filter>playfair</Filter>
     </ClCompile>
-    <ClCompile Include="lib\aes_ctr.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\bplist.c">
+      <Filter>plist</Filter>
     </ClCompile>
-    <ClCompile Include="lib\byteutils.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\bytearray.c">
+      <Filter>plist</Filter>
     </ClCompile>
-    <ClCompile Include="lib\fairplay_playfair.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\hashtable.c">
+      <Filter>plist</Filter>
     </ClCompile>
-    <ClCompile Include="lib\http_parser.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\list.c">
+      <Filter>plist</Filter>
     </ClCompile>
-    <ClCompile Include="lib\http_request.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\node.c">
+      <Filter>plist</Filter>
     </ClCompile>
-    <ClCompile Include="lib\http_response.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\node_list.c">
+      <Filter>plist</Filter>
     </ClCompile>
-    <ClCompile Include="lib\httpd.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\plist.c">
+      <Filter>plist</Filter>
     </ClCompile>
-    <ClCompile Include="lib\logger.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\mirror_buffer.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\netutils.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\pairing.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-	<ClCompile Include="lib\pinpair.c">
-	  <Filter>airplay</Filter>
-	</ClCompile>
-    <ClCompile Include="lib\plist.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\plist\ptrarray.c">
+      <Filter>plist</Filter>
     </ClCompile>
     <ClCompile Include="lib\raop.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\alac_decoder.cpp">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\alac\ALACBitUtilities.c">
-      <Filter>alac</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\alac\ALACDecoder.cpp">
-      <Filter>alac</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\alac\EndianPortable.c">
-      <Filter>alac</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\alac\ag_dec.c">
-      <Filter>alac</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\alac\dp_dec.c">
-      <Filter>alac</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\alac\matrix_dec.c">
-      <Filter>alac</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\raop_buffer.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\raop_rtp.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\raop_rtp_mirror.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\aes2.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\airplay.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\dnssd.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\utils.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\rsakey.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\sdp.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\digest.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\rsapem.c">
-      <Filter>airplay</Filter>
-    </ClCompile>
-    <ClCompile Include="lib\base64.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="compat.c">
-      <Filter>airplay</Filter>
+    <ClCompile Include="lib\raop_buffer.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\raop_rtp.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\raop_rtp_mirror.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="lib\utils.c">
+      <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <Text Include="lib\crypto\CMakeLists.txt">
-      <Filter>crypto</Filter>
-    </Text>
-    <Text Include="lib\curve25519\CMakeLists.txt">
-      <Filter>curve25519</Filter>
-    </Text>
-    <Text Include="lib\ed25519\CMakeLists.txt">
-      <Filter>ed25519</Filter>
-    </Text>
-    <Text Include="lib\playfair\CMakeLists.txt">
-      <Filter>playfair</Filter>
-    </Text>
-    <Text Include="lib\CMakeLists.txt">
-      <Filter>airplay</Filter>
-    </Text>
-  </ItemGroup>
-  <ItemGroup>
+    <None Include="lib\alac\LICENSE">
+      <Filter>alac</Filter>
+    </None>
     <None Include="lib\playfair\LICENSE.md">
       <Filter>playfair</Filter>
     </None>

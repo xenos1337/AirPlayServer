@@ -11,51 +11,27 @@
 extern "C" {
 #endif
 
+/* The HTTP service of the _airplay._tcp record. Senders ask it for the
+ * receiver's description; mirroring and audio run over the RAOP service.
+ * Playing a URL is not supported. */
 
-	/* Define syslog style log levels */
-#define AIRPLAY_LOG_EMERG       0       /* system is unusable */
-#define AIRPLAY_LOG_ALERT       1       /* action must be taken immediately */
-#define AIRPLAY_LOG_CRIT        2       /* critical conditions */
-#define AIRPLAY_LOG_ERR         3       /* error conditions */
-#define AIRPLAY_LOG_WARNING     4       /* warning conditions */
-#define AIRPLAY_LOG_NOTICE      5       /* normal but significant condition */
-#define AIRPLAY_LOG_INFO        6       /* informational */
-#define AIRPLAY_LOG_DEBUG       7       /* debug-level messages */
-
+/* airplay_start: another program already listens on the port. */
+#define AIRPLAY_ERROR_PORT_IN_USE (-3)
 
 	typedef struct airplay_s airplay_t;
 
 	typedef void(*airplay_log_callback_t)(void *cls, int level, const char *msg);
 
-	struct airplay_callbacks_s {
-		void* cls;
-
-		/* Compulsory callback functions */
-// 		void* (*audio_init)(void *cls, int bits, int channels, int samplerate);
-// 		void(*audio_process)(void *cls, void *session, const void *buffer, int buflen);
-// 		void(*audio_destroy)(void *cls, void *session);
-
-		void (*video_play)(void* cls, char* url, double volume, double start_pos);
-		void (*video_get_play_info)(void* cls, double* duration, double* position, double* rate);
-
-		/* Optional but recommended callback functions */
-// 		void(*audio_flush)(void *cls, void *session);
-// 		void(*audio_set_volume)(void *cls, void *session, float volume);
-// 		void(*audio_set_metadata)(void *cls, void *session, const void *buffer, int buflen);
-// 		void(*audio_set_coverart)(void *cls, void *session, const void *buffer, int buflen);
-		/* Optional in-app approval before a protected /play request receives its PIN. */
-		int (*pin_request)(void *cls, const char *remoteAddress, const char *pin);
-	};
-	typedef struct airplay_callbacks_s airplay_callbacks_t;
-
-	AIRPLAY_API airplay_t *airplay_init_with_seed(int max_clients, airplay_callbacks_t *callbacks, const char *pemkey, const unsigned char pairing_seed[32], int *error);
-	AIRPLAY_API airplay_t *airplay_init(int max_clients, airplay_callbacks_t *callbacks, const char *pemkey, int *error);
-	AIRPLAY_API airplay_t *airplay_init_from_keyfile(int max_clients, airplay_callbacks_t *callbacks, const char *keyfile, int *error);
+	AIRPLAY_API airplay_t *airplay_init_with_seed(int max_clients, const unsigned char pairing_seed[32]);
+	AIRPLAY_API airplay_t *airplay_init(int max_clients);
 
 	AIRPLAY_API void airplay_set_log_level(airplay_t *airplay, int level);
 	AIRPLAY_API void airplay_set_log_callback(airplay_t *airplay, airplay_log_callback_t callback, void *cls);
 
-	AIRPLAY_API int airplay_start(airplay_t *airplay, unsigned short *port, const char *hwaddr, int hwaddrlen, const char *password);
+	/* Returns 1 on success and a negative value on failure
+	 * (AIRPLAY_ERROR_PORT_IN_USE if the port is taken). */
+	AIRPLAY_API int airplay_start(airplay_t *airplay, unsigned short *port, const char *hwaddr, int hwaddrlen);
+	/* 1 while the service accepts connections. */
 	AIRPLAY_API int airplay_is_running(airplay_t *airplay);
 	AIRPLAY_API void airplay_stop(airplay_t *airplay);
 

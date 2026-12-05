@@ -9,6 +9,14 @@
     </application>
   </compatibility>
 
+  <!-- Message boxes and other system dialogs are drawn in the current Windows style. -->
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+
   <!-- The video child window is created per-monitor-v2 aware to match. -->
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>

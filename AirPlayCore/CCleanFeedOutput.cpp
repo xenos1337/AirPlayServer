@@ -1,14 +1,17 @@
 #include "CCleanFeedOutput.h"
+#include "DebugLogger.h"
 #include "SDL_syswm.h"
 
 #include <ShObjIdl.h>
 
 #include <math.h>
-#include <stdio.h>
 
 namespace
 {
 	const char* const CLEAN_FEED_WINDOW_TITLE = "AirPlay Receiver - Clean Feed";
+	// Time for the blanked surface to be composed before the window is hidden.
+	const ULONGLONG HIDE_DELAY_MS = 100;
+	const ULONGLONG CREATE_RETRY_MS = 1000;
 
 	int ScaleCoordinate(int value, int sourceSize, int targetSize)
 	{
@@ -27,7 +30,9 @@ CCleanFeedOutput::CCleanFeedOutput()
 	, m_enabled(false)
 	, m_textureHasFrame(false)
 	, m_visible(false)
+	, m_hideTick(0)
 	, m_taskbarTabHidden(false)
+	, m_createRetryTick(0)
 	, m_videoWidth(0)
 	, m_videoHeight(0)
 {
@@ -60,14 +65,27 @@ void CCleanFeedOutput::ApplySettings(bool enabled)
 	if (m_enabled != enabled) {
 		m_enabled = enabled;
 		if (!m_enabled) {
-			Hide();
 			DestroySurface();
 		}
 	}
 
 	if (m_enabled) {
 		EnsureSurface();
+		if (m_hideTick != 0 && GetTickCount64() >= m_hideTick) {
+			FinishHide();
+		}
 	}
+}
+
+HWND CCleanFeedOutput::NativeWindow() const
+{
+	SDL_SysWMinfo wmInfo = {};
+	SDL_VERSION(&wmInfo.version);
+	if (m_window == NULL || !SDL_GetWindowWMInfo(m_window, &wmInfo) ||
+		wmInfo.subsystem != SDL_SYSWM_WINDOWS) {
+		return NULL;
+	}
+	return wmInfo.info.win.window;
 }
 
 bool CCleanFeedOutput::EnsureSurface()
@@ -75,7 +93,8 @@ bool CCleanFeedOutput::EnsureSurface()
 	if (m_window != NULL && m_renderer != NULL) {
 		return true;
 	}
-	if (m_videoWindow == NULL || m_videoHwnd == NULL || m_topLevelHwnd == NULL) {
+	if (m_videoWindow == NULL || m_videoHwnd == NULL || m_topLevelHwnd == NULL ||
+		GetTickCount64() < m_createRetryTick) {
 		return false;
 	}
 
@@ -83,14 +102,13 @@ bool CCleanFeedOutput::EnsureSurface()
 		SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 1, 1,
 		SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI);
 	if (m_window == NULL) {
-		printf("Could not create clean-feed window: %s\n", SDL_GetError());
+		DebugLogger::Write("cleanfeed", "could not create window: %s", SDL_GetError());
+		m_createRetryTick = GetTickCount64() + CREATE_RETRY_MS;
 		return false;
 	}
 
-	SDL_SysWMinfo wmInfo = {};
-	SDL_VERSION(&wmInfo.version);
-	if (SDL_GetWindowWMInfo(m_window, &wmInfo) && wmInfo.subsystem == SDL_SYSWM_WINDOWS) {
-		HWND captureHwnd = wmInfo.info.win.window;
+	HWND captureHwnd = NativeWindow();
+	if (captureHwnd != NULL) {
 		LONG_PTR exStyle = GetWindowLongPtrW(captureHwnd, GWL_EXSTYLE);
 		// Discord can omit transparent/no-activate popups as overlay windows.
 		// Advertise this as a normal top-level application window instead. It is
@@ -105,8 +123,9 @@ bool CCleanFeedOutput::EnsureSurface()
 
 	m_renderer = SDL_CreateRenderer(m_window, -1, SDL_RENDERER_ACCELERATED);
 	if (m_renderer == NULL) {
-		printf("Could not create clean-feed renderer: %s\n", SDL_GetError());
+		DebugLogger::Write("cleanfeed", "could not create renderer: %s", SDL_GetError());
 		DestroySurface();
+		m_createRetryTick = GetTickCount64() + CREATE_RETRY_MS;
 		return false;
 	}
 	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
@@ -129,6 +148,7 @@ void CCleanFeedOutput::DestroySurface()
 	}
 	m_textureHasFrame = false;
 	m_visible = false;
+	m_hideTick = 0;
 	m_taskbarTabHidden = false;
 	m_videoWidth = 0;
 	m_videoHeight = 0;
@@ -187,10 +207,14 @@ bool CCleanFeedOutput::EnsureVideoTexture(int width, int height)
 	}
 
 	InvalidateVideoTexture();
+	if (GetTickCount64() < m_createRetryTick) {
+		return false;
+	}
 	m_videoTexture = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_IYUV,
 		SDL_TEXTUREACCESS_STREAMING, width, height);
 	if (m_videoTexture == NULL) {
-		printf("Could not create clean-feed texture: %s\n", SDL_GetError());
+		DebugLogger::Write("cleanfeed", "could not create texture: %s", SDL_GetError());
+		m_createRetryTick = GetTickCount64() + CREATE_RETRY_MS;
 		return false;
 	}
 	m_videoWidth = width;
@@ -210,7 +234,7 @@ bool CCleanFeedOutput::UploadYUV(int width, int height,
 
 	if (SDL_UpdateYUVTexture(m_videoTexture, NULL,
 		yPlane, yPitch, uPlane, uPitch, vPlane, vPitch) != 0) {
-		printf("SDL_UpdateYUVTexture failed for clean feed: %s\n", SDL_GetError());
+		DebugLogger::Write("cleanfeed", "SDL_UpdateYUVTexture failed: %s", SDL_GetError());
 		return false;
 	}
 	m_textureHasFrame = true;
@@ -272,15 +296,14 @@ void CCleanFeedOutput::PositionBehindMain(const SDL_Rect& captureBounds,
 		return;
 	}
 
-	SDL_SysWMinfo wmInfo = {};
-	SDL_VERSION(&wmInfo.version);
-	if (!SDL_GetWindowWMInfo(m_window, &wmInfo) || wmInfo.subsystem != SDL_SYSWM_WINDOWS) {
+	HWND captureHwnd = NativeWindow();
+	if (captureHwnd == NULL) {
 		return;
 	}
 
 	// Move to the receiver's monitor before SDL translates the requested
 	// logical dimensions for that monitor's DPI.
-	SetWindowPos(wmInfo.info.win.window, m_topLevelHwnd,
+	SetWindowPos(captureHwnd, m_topLevelHwnd,
 		screenPoint.x + left, screenPoint.y + top, 0, 0,
 		SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 	int currentLogicalWidth = 0;
@@ -290,11 +313,21 @@ void CCleanFeedOutput::PositionBehindMain(const SDL_Rect& captureBounds,
 		SDL_SetWindowSize(m_window, logicalWidth, logicalHeight);
 	}
 
-	m_visible = SetWindowPos(wmInfo.info.win.window, m_topLevelHwnd,
+	// Placed behind the receiver and shown in one step, so the window never
+	// appears in front of it.
+	bool wasVisible = m_visible;
+	m_visible = SetWindowPos(captureHwnd, m_topLevelHwnd,
 		screenPoint.x + left, screenPoint.y + top, 0, 0,
 		SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW) != FALSE;
+	if (m_visible && !wasVisible) {
+		// SDL does not notice a window shown behind its back and would then
+		// skip SDL_HideWindow. With this hint its own show call changes nothing
+		// on screen and only brings SDL's state up to date.
+		SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
+		SDL_ShowWindow(m_window);
+	}
 	if (m_visible && !m_taskbarTabHidden) {
-		m_taskbarTabHidden = HideTaskbarTab(wmInfo.info.win.window);
+		m_taskbarTabHidden = HideTaskbarTab(captureHwnd);
 	}
 }
 
@@ -313,6 +346,8 @@ void CCleanFeedOutput::Render(const SDL_Rect& mainDestination, const SDL_Rect& c
 		return;
 	}
 
+	// The window is wanted again; a hide that was still pending is off.
+	m_hideTick = 0;
 	PositionBehindMain(captureBounds, mainRenderWidth, mainRenderHeight);
 	if (!m_visible) {
 		return;
@@ -347,7 +382,7 @@ void CCleanFeedOutput::Render(const SDL_Rect& mainDestination, const SDL_Rect& c
 	SDL_RenderClear(m_renderer);
 	if (!capturePrivacyActive && SDL_RenderCopyEx(m_renderer, m_videoTexture, NULL, &destination,
 		(double)rotation, NULL, SDL_FLIP_NONE) != 0) {
-		printf("SDL_RenderCopyEx failed for clean feed: %s\n", SDL_GetError());
+		DebugLogger::Write("cleanfeed", "SDL_RenderCopyEx failed: %s", SDL_GetError());
 		return;
 	}
 	SDL_RenderPresent(m_renderer);
@@ -360,8 +395,30 @@ void CCleanFeedOutput::HandleRendererReset()
 
 void CCleanFeedOutput::Hide()
 {
-	if (m_window != NULL && m_visible) {
+	if (m_window == NULL || !m_visible || m_hideTick != 0) {
+		return;
+	}
+
+	// Capture tools keep showing the last frame of a window that went away.
+	// Make that frame black and hide the window once it has been composed.
+	if (m_renderer != NULL) {
+		SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 255);
+		SDL_RenderClear(m_renderer);
+		SDL_RenderPresent(m_renderer);
+	}
+	m_hideTick = GetTickCount64() + HIDE_DELAY_MS;
+}
+
+void CCleanFeedOutput::FinishHide()
+{
+	m_hideTick = 0;
+	if (m_window != NULL) {
 		SDL_HideWindow(m_window);
+		// SDL skips the call when it does not consider the window shown.
+		HWND captureHwnd = NativeWindow();
+		if (captureHwnd != NULL && IsWindowVisible(captureHwnd)) {
+			ShowWindow(captureHwnd, SW_HIDE);
+		}
 	}
 	m_visible = false;
 	m_taskbarTabHidden = false;

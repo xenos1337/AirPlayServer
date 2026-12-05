@@ -9,5 +9,6 @@ public:
 
 private:
 	HANDLE m_mutex;
+	bool m_owned;
 };
 
