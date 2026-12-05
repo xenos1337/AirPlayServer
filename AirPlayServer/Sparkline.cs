@@ -38,7 +38,8 @@ internal sealed class Sparkline : FrameworkElement
     public void SetValues(float[] history, int oldest)
     {
         values = history;
-        oldestIndex = oldest;
+        // The index comes from outside; keep it inside the array whatever it is.
+        oldestIndex = history.Length > 0 ? (oldest % history.Length + history.Length) % history.Length : 0;
         InvalidateVisual();
     }
 
@@ -46,12 +47,18 @@ internal sealed class Sparkline : FrameworkElement
     {
         double width = ActualWidth;
         double height = ActualHeight;
-
-        if (!double.IsNaN(Guide) && Guide >= 0 && Guide <= Maximum)
+        double maximum = Maximum;
+        // Also false for NaN: without a positive scale there is nothing to draw.
+        if (!(maximum > 0))
         {
-            double y = height - Guide / Maximum * height;
-            Pen guidePen = new(GuideStroke, 1) { DashStyle = DashStyles.Dash };
-            drawingContext.DrawLine(guidePen, new Point(0, y), new Point(width, y));
+            return;
+        }
+
+        if (Guide >= 0 && Guide <= maximum)
+        {
+            double y = height - Guide / maximum * height;
+            drawingContext.DrawLine(Frozen(new Pen(GuideStroke, 1) { DashStyle = DashStyles.Dash }),
+                new Point(0, y), new Point(width, y));
         }
 
         int count = values.Length;
@@ -65,7 +72,8 @@ internal sealed class Sparkline : FrameworkElement
             double step = width / (count - 1);
             for (int i = 0; i < count; i++)
             {
-                double value = Math.Clamp(values[(oldestIndex + i) % count] / Maximum, 0, 1);
+                float sample = values[(oldestIndex + i) % count];
+                double value = float.IsFinite(sample) ? Math.Clamp(sample / maximum, 0, 1) : 0;
                 Point point = new(step * i, height - value * height);
                 if (i == 0)
                 {
@@ -77,6 +85,18 @@ internal sealed class Sparkline : FrameworkElement
                 }
             }
         }
-        drawingContext.DrawGeometry(null, new Pen(Stroke, 1.5) { LineJoin = PenLineJoin.Round }, geometry);
+        geometry.Freeze();
+        drawingContext.DrawGeometry(null, Frozen(new Pen(Stroke, 1.5) { LineJoin = PenLineJoin.Round }), geometry);
+    }
+
+    // A frozen pen is drawn without change tracking. A brush that is animated
+    // or bound cannot be frozen, and neither can a pen that uses it.
+    private static Pen Frozen(Pen pen)
+    {
+        if (pen.CanFreeze)
+        {
+            pen.Freeze();
+        }
+        return pen;
     }
 }

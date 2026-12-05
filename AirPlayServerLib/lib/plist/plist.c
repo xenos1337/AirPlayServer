@@ -29,86 +29,8 @@
 #include <stdio.h>
 #include <math.h>
 
-#ifdef WIN32
-#include <windows.h>
-#else
-#include <pthread.h>
-#endif
-
 #include "node.h"
 #include "hashtable.h"
-
-extern void plist_xml_init(void);
-extern void plist_xml_deinit(void);
-extern void plist_bin_init(void);
-extern void plist_bin_deinit(void);
-
-static void internal_plist_init(void)
-{
-    plist_bin_init();
-    plist_xml_init();
-}
-
-static void internal_plist_deinit(void)
-{
-    plist_bin_deinit();
-    plist_xml_deinit();
-}
-
-#ifdef WIN32
-
-typedef volatile struct {
-    LONG lock;
-    int state;
-} thread_once_t;
-
-static thread_once_t init_once = {0, 0};
-static thread_once_t deinit_once = {0, 0};
-
-void thread_once(thread_once_t *once_control, void (*init_routine)(void))
-{
-    while (InterlockedExchange(&(once_control->lock), 1) != 0) {
-        Sleep(1);
-    }
-    if (!once_control->state) {
-        once_control->state = 1;
-        init_routine();
-    }
-    InterlockedExchange(&(once_control->lock), 0);
-}
-
-BOOL WINAPI DllMain(HINSTANCE hModule, DWORD dwReason, LPVOID lpReserved)
-{
-    switch (dwReason) {
-    case DLL_PROCESS_ATTACH:
-        thread_once(&init_once, internal_plist_init);
-        break;
-    case DLL_PROCESS_DETACH:
-        thread_once(&deinit_once, internal_plist_deinit);
-        break;
-    default:
-        break;
-    }
-    return 1;
-}
-
-#else
-
-static pthread_once_t init_once = PTHREAD_ONCE_INIT;
-static pthread_once_t deinit_once = PTHREAD_ONCE_INIT;
-
-static void __attribute__((constructor)) libplist_initialize(void)
-{
-    pthread_once(&init_once, internal_plist_init);
-}
-
-static void __attribute__((destructor)) libplist_deinitialize(void)
-{
-    pthread_once(&deinit_once, internal_plist_deinit);
-}
-
-#endif
-
 
 PLIST_API int plist_is_binary(const char *plist_data, uint32_t length)
 {
@@ -118,25 +40,17 @@ PLIST_API int plist_is_binary(const char *plist_data, uint32_t length)
 
     return (memcmp(plist_data, "bplist00", 8) == 0);
 }
-
-
-PLIST_API void plist_from_memory(const char *plist_data, uint32_t length, plist_t * plist)
-{
-    if (length < 8) {
-        *plist = NULL;
-        return;
-    }
-
-    if (plist_is_binary(plist_data, length)) {
-        plist_from_bin(plist_data, length, plist);
-    } else {
-        plist_from_xml(plist_data, length, plist);
-    }
-}
-
+/* Takes ownership of data, also when the node cannot be created. */
 plist_t plist_new_node(plist_data_t data)
 {
-    return (plist_t) node_create(NULL, data);
+    plist_t node;
+
+    if (!data)
+        return NULL;
+    node = (plist_t) node_create(NULL, data);
+    if (!node)
+        plist_free_data(data);
+    return node;
 }
 
 plist_data_t plist_get_data(const plist_t node)
@@ -220,91 +134,102 @@ static int plist_free_node(node_t* node)
     return node_index;
 }
 
-PLIST_API plist_t plist_new_dict(void)
+static plist_data_t plist_new_typed_data(plist_type type, uint64_t length)
 {
     plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_DICT;
+    if (data) {
+        data->type = type;
+        data->length = length;
+    }
+    return data;
+}
+
+static plist_t plist_new_string_node(plist_type type, const char *val)
+{
+    plist_data_t data = val ? plist_new_typed_data(type, strlen(val)) : NULL;
+    if (!data)
+        return NULL;
+    data->strval = strdup(val);
+    if (!data->strval) {
+        free(data);
+        return NULL;
+    }
     return plist_new_node(data);
+}
+
+PLIST_API plist_t plist_new_dict(void)
+{
+    return plist_new_node(plist_new_typed_data(PLIST_DICT, 0));
 }
 
 PLIST_API plist_t plist_new_array(void)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_ARRAY;
-    return plist_new_node(data);
+    return plist_new_node(plist_new_typed_data(PLIST_ARRAY, 0));
 }
 
 //These nodes should not be handled by users
 static plist_t plist_new_key(const char *val)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_KEY;
-    data->strval = strdup(val);
-    data->length = strlen(val);
-    return plist_new_node(data);
+    return plist_new_string_node(PLIST_KEY, val);
 }
 
 PLIST_API plist_t plist_new_string(const char *val)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_STRING;
-    data->strval = strdup(val);
-    data->length = strlen(val);
-    return plist_new_node(data);
+    return plist_new_string_node(PLIST_STRING, val);
 }
 
 PLIST_API plist_t plist_new_bool(uint8_t val)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_BOOLEAN;
-    data->boolval = val;
-    data->length = sizeof(uint8_t);
+    plist_data_t data = plist_new_typed_data(PLIST_BOOLEAN, sizeof(uint8_t));
+    if (data)
+        data->boolval = val;
     return plist_new_node(data);
 }
 
 PLIST_API plist_t plist_new_uint(uint64_t val)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_UINT;
-    data->intval = val;
-    data->length = sizeof(uint64_t);
+    plist_data_t data = plist_new_typed_data(PLIST_UINT, sizeof(uint64_t));
+    if (data)
+        data->intval = val;
     return plist_new_node(data);
 }
 
 PLIST_API plist_t plist_new_uid(uint64_t val)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_UID;
-    data->intval = val;
-    data->length = sizeof(uint64_t);
+    plist_data_t data = plist_new_typed_data(PLIST_UID, sizeof(uint64_t));
+    if (data)
+        data->intval = val;
     return plist_new_node(data);
 }
 
 PLIST_API plist_t plist_new_real(double val)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_REAL;
-    data->realval = val;
-    data->length = sizeof(double);
+    plist_data_t data = plist_new_typed_data(PLIST_REAL, sizeof(double));
+    if (data)
+        data->realval = val;
     return plist_new_node(data);
 }
 
 PLIST_API plist_t plist_new_data(const char *val, uint64_t length)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_DATA;
-    data->buff = (uint8_t *) malloc(length);
-    memcpy(data->buff, val, length);
-    data->length = length;
+    plist_data_t data = (val || length == 0) ? plist_new_typed_data(PLIST_DATA, length) : NULL;
+    if (!data)
+        return NULL;
+    data->buff = (uint8_t *) malloc(length ? (size_t)length : 1);
+    if (!data->buff) {
+        free(data);
+        return NULL;
+    }
+    if (length)
+        memcpy(data->buff, val, (size_t)length);
     return plist_new_node(data);
 }
 
 PLIST_API plist_t plist_new_date(int32_t sec, int32_t usec)
 {
-    plist_data_t data = plist_new_plist_data();
-    data->type = PLIST_DATE;
-    data->realval = (double)sec + (double)usec / 1000000;
-    data->length = sizeof(double);
+    plist_data_t data = plist_new_typed_data(PLIST_DATE, sizeof(double));
+    if (data)
+        data->realval = (double)sec + (double)usec / 1000000;
     return plist_new_node(data);
 }
 
@@ -550,7 +475,7 @@ PLIST_API plist_t plist_dict_get_item(plist_t node, const char* key)
 
 PLIST_API void plist_dict_set_item(plist_t node, const char* key, plist_t item)
 {
-    if (node && PLIST_DICT == plist_get_node_type(node)) {
+    if (node && key && item && PLIST_DICT == plist_get_node_type(node)) {
         node_t* old_item = plist_dict_get_item(node, key);
         plist_t key_node = NULL;
         if (old_item) {
@@ -563,8 +488,16 @@ PLIST_API void plist_dict_set_item(plist_t node, const char* key, plist_t item)
             key_node = node_prev_sibling(item);
         } else {
             key_node = plist_new_key(key);
-            node_attach(node, key_node);
-            node_attach(node, item);
+            if (!key_node || node_attach(node, key_node) < 0) {
+                plist_free(key_node);
+                plist_free(item);
+                return;
+            }
+            if (node_attach(node, item) < 0) {
+                plist_free(key_node);
+                plist_free(item);
+                return;
+            }
         }
 
         hashtable_t *ht = ((plist_data_t)((node_t*)node)->data)->hashtable;
@@ -700,11 +633,15 @@ static void plist_get_type_and_value(plist_t node, plist_type * type, void *valu
         break;
     case PLIST_KEY:
     case PLIST_STRING:
-        *((char **) value) = strdup(data->strval);
+        *((char **) value) = data->strval ? strdup(data->strval) : NULL;
         break;
     case PLIST_DATA:
-        *((uint8_t **) value) = (uint8_t *) malloc(*length * sizeof(uint8_t));
-        memcpy(*((uint8_t **) value), data->buff, *length * sizeof(uint8_t));
+        *((uint8_t **) value) = (uint8_t *) malloc(*length ? (size_t)*length : 1);
+        if (*((uint8_t **) value)) {
+            memcpy(*((uint8_t **) value), data->buff, (size_t)*length);
+        } else {
+            *length = 0;
+        }
         break;
     case PLIST_ARRAY:
     case PLIST_DICT:
@@ -729,64 +666,60 @@ PLIST_API plist_type plist_get_node_type(plist_t node)
     return PLIST_NONE;
 }
 
+/* The getters leave *val untouched when the node is missing or has another
+ * type, so callers can preset a default. */
 PLIST_API void plist_get_key_val(plist_t node, char **val)
 {
     plist_type type = plist_get_node_type(node);
     uint64_t length = 0;
-    if (PLIST_KEY == type)
+    if (val && PLIST_KEY == type)
         plist_get_type_and_value(node, &type, (void *) val, &length);
-    assert(length == strlen(*val));
 }
 
 PLIST_API void plist_get_string_val(plist_t node, char **val)
 {
     plist_type type = plist_get_node_type(node);
     uint64_t length = 0;
-    if (PLIST_STRING == type)
+    if (val && PLIST_STRING == type)
         plist_get_type_and_value(node, &type, (void *) val, &length);
-    assert(length == strlen(*val));
 }
 
 PLIST_API void plist_get_bool_val(plist_t node, uint8_t * val)
 {
     plist_type type = plist_get_node_type(node);
     uint64_t length = 0;
-    if (PLIST_BOOLEAN == type)
+    if (val && PLIST_BOOLEAN == type)
         plist_get_type_and_value(node, &type, (void *) val, &length);
-    assert(length == sizeof(uint8_t));
 }
 
 PLIST_API void plist_get_uint_val(plist_t node, uint64_t * val)
 {
     plist_type type = plist_get_node_type(node);
     uint64_t length = 0;
-    if (PLIST_UINT == type)
+    if (val && PLIST_UINT == type)
         plist_get_type_and_value(node, &type, (void *) val, &length);
-    assert(length == sizeof(uint64_t) || length == 16);
 }
 
 PLIST_API void plist_get_uid_val(plist_t node, uint64_t * val)
 {
     plist_type type = plist_get_node_type(node);
     uint64_t length = 0;
-    if (PLIST_UID == type)
+    if (val && PLIST_UID == type)
         plist_get_type_and_value(node, &type, (void *) val, &length);
-    assert(length == sizeof(uint64_t));
 }
 
 PLIST_API void plist_get_real_val(plist_t node, double *val)
 {
     plist_type type = plist_get_node_type(node);
     uint64_t length = 0;
-    if (PLIST_REAL == type)
+    if (val && PLIST_REAL == type)
         plist_get_type_and_value(node, &type, (void *) val, &length);
-    assert(length == sizeof(double));
 }
 
 PLIST_API void plist_get_data_val(plist_t node, char **val, uint64_t * length)
 {
     plist_type type = plist_get_node_type(node);
-    if (PLIST_DATA == type)
+    if (val && length && PLIST_DATA == type)
         plist_get_type_and_value(node, &type, (void *) val, length);
 }
 
@@ -795,9 +728,9 @@ PLIST_API void plist_get_date_val(plist_t node, int32_t * sec, int32_t * usec)
     plist_type type = plist_get_node_type(node);
     uint64_t length = 0;
     double val = 0;
-    if (PLIST_DATE == type)
-        plist_get_type_and_value(node, &type, (void *) &val, &length);
-    assert(length == sizeof(double));
+    if (!sec || !usec || PLIST_DATE != type)
+        return;
+    plist_get_type_and_value(node, &type, (void *) &val, &length);
     *sec = (int32_t)val;
     *usec = (int32_t)fabs((val - (int64_t)val) * 1000000);
 }
@@ -958,6 +891,6 @@ PLIST_API void plist_set_data_val(plist_t node, const char *val, uint64_t length
 PLIST_API void plist_set_date_val(plist_t node, int32_t sec, int32_t usec)
 {
     double val = (double)sec + (double)usec / 1000000;
-    plist_set_element_val(node, PLIST_DATE, &val, sizeof(struct timeval));
+    plist_set_element_val(node, PLIST_DATE, &val, sizeof(double));
 }
 

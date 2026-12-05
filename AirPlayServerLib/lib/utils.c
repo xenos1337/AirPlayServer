@@ -38,58 +38,6 @@ utils_strsep(char **stringp, const char *delim)
 }
 
 int
-utils_read_file(char **dst, const char *filename)
-{
-	FILE *stream;
-	int filesize;
-	char *buffer;
-	int read_bytes;
-
-	/* Open stream for reading */
-	stream = fopen(filename, "rb");
-	if (!stream) {
-		return -1;
-	}
-
-	/* Find out file size */
-	fseek(stream, 0, SEEK_END);
-	filesize = ftell(stream);
-	fseek(stream, 0, SEEK_SET);
-
-	/* Allocate one extra byte for zero */
-	buffer = malloc(filesize+1);
-	if (!buffer) {
-		fclose(stream);
-		return -2;
-	}
-
-	/* Read data in a loop to buffer */
-	read_bytes = 0;
-	do {
-		int ret = fread(buffer+read_bytes, 1,
-		                filesize-read_bytes, stream);
-		if (ret == 0) {
-			break;
-		}
-		read_bytes += ret;
-	} while (read_bytes < filesize);
-
-	/* Add final null byte and close stream */
-	buffer[read_bytes] = '\0';
-	fclose(stream);
-
-	/* If read didn't finish, return error */
-	if (read_bytes != filesize) {
-		free(buffer);
-		return -3;
-	}
-
-	/* Return buffer */
-	*dst = buffer;
-	return filesize;
-}
-
-int
 utils_hwaddr_raop(char *str, int strlen, const char *hwaddr, int hwaddrlen)
 {
 	int i,j;

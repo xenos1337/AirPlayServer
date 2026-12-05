@@ -24,6 +24,10 @@
 	Contains:   Adaptive Golomb decode routines.
 
 	Copyright:	(c) 2001-2011 Apple, Inc.
+
+	Modified for AirPlayServer, December 2026: dyn_decomp() stops at the end
+	of the input that is left, and the sign is computed without a unary minus
+	on an unsigned value. The changes are marked "AirPlayServer".
 */
 
 #include "aglib.h"
@@ -287,7 +291,8 @@ int32_t dyn_decomp( AGParamRecPtr params, BitBuffer * bitstream, int32_t * pc, i
 
 	in = bitstream->cur;
 	startPos = bitstream->bitIndex;
-	maxPos = bitstream->byteSize * 8;
+	// AirPlayServer: positions count from "in", so the limit is what is left behind it
+	maxPos = (bitstream->cur < bitstream->end) ? (uint32_t)(bitstream->end - bitstream->cur) * 8 : 0;
 	bitPos = startPos;
 
     mb = params->mb0;
@@ -312,7 +317,7 @@ int32_t dyn_decomp( AGParamRecPtr params, BitBuffer * bitstream, int32_t * pc, i
         // least significant bit is sign bit
         {
         	uint32_t	ndecode = n + zmode;
-            int32_t		multiplier = (- (ndecode&1));
+            int32_t		multiplier = (int32_t)(0u - (ndecode&1));	// AirPlayServer: was a unary minus
 
             multiplier |= 1;
             del = ((ndecode+1) >> 1) * (multiplier);

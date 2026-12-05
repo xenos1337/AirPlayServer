@@ -15,11 +15,12 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdarg.h>
+#include <stdint.h>
 #include <assert.h>
 #include <limits.h>
 
 #include "raop.h"
-#include "raop_rtp.h"
 #include "raop_rtp.h"
 #include "pairing.h"
 #include "httpd.h"
@@ -33,10 +34,35 @@
 #include "compat.h"
 #include "raop_rtp_mirror.h"
 #include "utils.h"
-// #include <android/log.h>
+
+#ifdef WIN32
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#endif
 
 #define MAX_PASSWORD_LEN 64
 #define MAX_NONCE_LEN 32
+#define MAX_PAIRED_CLIENTS 10
+
+/* Wrong PINs, counted over all senders, before the PIN is replaced. */
+#define PIN_MAX_FAILURES 5
+/* How long a sender that was refused, or that failed too often, is turned
+ * away without asking the user again. */
+#define PIN_BLOCK_MS 60000
+#define PIN_BLOCK_SLOTS 8
+/* An approval the sender does not use expires. */
+#define PIN_APPROVAL_LIFETIME_MS (5 * 60 * 1000)
+/* A control connection without a stream may stay silent this long. A sender
+ * with a running stream is watched by TCP keep-alive instead. */
+#define IDLE_CONNECTION_TIMEOUT_MS 120000
+/* Session and stream descriptions are a few hundred bytes. */
+#define MAX_PLIST_SIZE (64 * 1024)
+
+typedef struct {
+	unsigned char address[16];
+	int length;
+	uint64_t until;
+} raop_pin_block_t;
 
 struct raop_s {
 	/* Callbacks for audio */
@@ -45,25 +71,37 @@ struct raop_s {
 	/* Logger instance */
 	logger_t *logger;
 
-	/* Pairing, HTTP daemon and RSA key */
+	/* Pairing and HTTP daemon */
 	pairing_t *pairing;
 	httpd_t *httpd;
+
+	/* PIN protection. Apart from pin_generation everything is only touched
+	 * on the control thread. */
 	char password[MAX_PASSWORD_LEN + 1];
+	/* Approvals remember the generation they were given in; raising it
+	 * withdraws all of them. Starts at 1 so that 0 means "never approved". */
+	volatile LONG pin_generation;
+	int pin_failures;
+	raop_pin_block_t pin_blocks[PIN_BLOCK_SLOTS];
 	/* PIN pairing is an HTTP exchange; Apple devices can reconnect between
 	 * its individual requests, so this must outlive a TCP connection. */
 	pin_pairing_t *pin_pairing;
-	int pin_pairing_approved;
+	LONG pin_pairing_generation;
+	uint64_t pin_pairing_approved_at;
 	unsigned char pin_pairing_remote[16];
 	int pin_pairing_remotelen;
-	unsigned char paired_client_keys[10][PINPAIR_ED25519_KEY_SIZE];
+	unsigned char paired_client_keys[MAX_PAIRED_CLIENTS][PINPAIR_ED25519_KEY_SIZE];
 	int paired_client_key_count;
+
 	unsigned int display_width;
 	unsigned int display_height;
 	char name[256];
 	char deviceid[3 * MAX_HWADDR_LEN];
 
 	/* Only one sender may stream at a time. The owner is identified by its
-	 * address so the same sender can reconnect on a new control connection. */
+	 * address so the same sender can reconnect on a new control connection,
+	 * which then replaces the old one. owner_conn is written on the control
+	 * thread and read by raop_disconnect_session(). */
 	mutex_handle_t owner_mutex;
 	struct raop_conn_s *owner_conn;
 	unsigned char owner_remote[16];
@@ -85,13 +123,38 @@ struct raop_conn_s {
 	unsigned char *remote;
 	int remotelen;
 
+	/* The sender described by the session SETUP. */
+	char remote_name[128];
+	char remote_device_id[128];
+	/* connected has been reported and disconnected has not. */
+	int announced;
+
 	char nonce[MAX_NONCE_LEN + 1];
 	int authenticated;
-	int pin_access_granted;
-	int mirror_setup;
-
+	LONG pin_approved_generation;
+	uint64_t pin_approved_at;
 };
 typedef struct raop_conn_s raop_conn_t;
+
+static uint64_t
+raop_now_ms(void)
+{
+#ifdef WIN32
+	return GetTickCount64();
+#else
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+#endif
+}
+
+static void
+raop_session_event(raop_t *raop, int event)
+{
+	if (raop->callbacks.session_event != NULL) {
+		raop->callbacks.session_event(raop->callbacks.cls, event);
+	}
+}
 
 static int
 raop_is_session_owner_address(raop_t *raop, raop_conn_t *conn)
@@ -113,28 +176,6 @@ raop_session_available(raop_conn_t *conn)
 	return available;
 }
 
-/* Makes conn the streaming sender. Returns 0 if another sender owns the
- * session. */
-static int
-raop_claim_session(raop_conn_t *conn)
-{
-	raop_t *raop = conn->raop;
-	int claimed;
-
-	if (conn->remotelen <= 0 || conn->remotelen > (int)sizeof(raop->owner_remote)) {
-		return 0;
-	}
-	MUTEX_LOCK(raop->owner_mutex);
-	claimed = raop->owner_conn == NULL || raop_is_session_owner_address(raop, conn);
-	if (claimed) {
-		raop->owner_conn = conn;
-		memcpy(raop->owner_remote, conn->remote, (size_t)conn->remotelen);
-		raop->owner_remotelen = conn->remotelen;
-	}
-	MUTEX_UNLOCK(raop->owner_mutex);
-	return claimed;
-}
-
 static void
 raop_release_session(raop_conn_t *conn)
 {
@@ -148,19 +189,109 @@ raop_release_session(raop_conn_t *conn)
 	MUTEX_UNLOCK(raop->owner_mutex);
 }
 
-/* The status an Apple TV returns while another sender is streaming. */
+/* Reports the start of a session when the connection's first stream runs and
+ * its end when the last one has stopped. Call after every stream change. */
 static void
-raop_respond_busy(raop_conn_t *conn, const char *protocol, const char *cseq,
-	http_response_t **response)
+raop_conn_sync_session(raop_conn_t *conn)
 {
-	logger_log(conn->raop->logger, LOGGER_INFO, "Rejecting SETUP: another sender is streaming");
+	raop_t *raop = conn->raop;
+	const int active = (conn->raop_rtp != NULL && raop_rtp_is_running(conn->raop_rtp)) ||
+		(conn->raop_rtp_mirror != NULL && raop_rtp_mirror_is_running(conn->raop_rtp_mirror));
+
+	if (active && !conn->announced) {
+		conn->announced = 1;
+		if (raop->callbacks.connected != NULL) {
+			raop->callbacks.connected(raop->callbacks.cls, conn->remote_name, conn->remote_device_id);
+		}
+	} else if (!active && conn->announced) {
+		conn->announced = 0;
+		if (raop->callbacks.disconnected != NULL) {
+			raop->callbacks.disconnected(raop->callbacks.cls, conn->remote_name, conn->remote_device_id);
+		}
+		/* The session is over; another sender may start. */
+		raop_release_session(conn);
+	}
+}
+
+static void
+raop_conn_destroy_streams(raop_conn_t *conn)
+{
+	raop_rtp_destroy(conn->raop_rtp);
+	conn->raop_rtp = NULL;
+	raop_rtp_mirror_destroy(conn->raop_rtp_mirror);
+	conn->raop_rtp_mirror = NULL;
+	raop_conn_sync_session(conn);
+}
+
+/* Makes conn the streaming sender. A previous connection of the same sender
+ * is ended first, so its session is over before the new one starts. Returns 0
+ * if another sender owns the session. */
+static int
+raop_claim_session(raop_conn_t *conn)
+{
+	raop_t *raop = conn->raop;
+	raop_conn_t *previous = NULL;
+	int claimed;
+
+	if (conn->remotelen <= 0 || conn->remotelen > (int)sizeof(raop->owner_remote)) {
+		return 0;
+	}
+	MUTEX_LOCK(raop->owner_mutex);
+	claimed = raop->owner_conn == NULL || raop_is_session_owner_address(raop, conn);
+	if (claimed) {
+		previous = raop->owner_conn;
+		raop->owner_conn = conn;
+		memcpy(raop->owner_remote, conn->remote, (size_t)conn->remotelen);
+		raop->owner_remotelen = conn->remotelen;
+	}
+	MUTEX_UNLOCK(raop->owner_mutex);
+
+	if (previous != NULL && previous != conn) {
+		logger_log(raop->logger, LOGGER_INFO, "The sender reconnected; ending its previous connection");
+		raop_conn_destroy_streams(previous);
+		httpd_close_connection(raop->httpd, previous);
+	}
+	return claimed;
+}
+
+/* A stream thread found its sender gone. Closing the control connection
+ * makes the control thread end the session. */
+static void
+raop_conn_stream_lost(void *opaque)
+{
+	raop_conn_t *conn = opaque;
+
+	httpd_close_connection(conn->raop->httpd, conn);
+}
+
+static void
+raop_respond(raop_conn_t *conn, http_request_t *request, http_response_t **response,
+	int code, const char *message)
+{
+	const char *cseq = http_request_get_header(request, "CSeq");
+	const char *protocol = http_request_get_protocol(request);
+
 	http_response_destroy(*response);
-	*response = http_response_init(protocol, 453, "Not Enough Bandwidth");
+	*response = http_response_init(protocol != NULL ? protocol : "RTSP/1.0", code, message);
 	if (cseq != NULL) {
 		http_response_add_header(*response, "CSeq", cseq);
 	}
 	http_response_add_header(*response, "Server", "AirTunes/845.5.1");
-	http_response_finish(*response, NULL, 0);
+	(void)conn;
+}
+
+/* The status an Apple TV returns while another sender is streaming. */
+static void
+raop_respond_busy(raop_conn_t *conn, http_request_t *request, http_response_t **response)
+{
+	logger_log(conn->raop->logger, LOGGER_INFO, "Rejecting the request: another sender is streaming");
+	raop_respond(conn, request, response, 453, "Not Enough Bandwidth");
+}
+
+static void
+raop_respond_bad_request(raop_conn_t *conn, http_request_t *request, http_response_t **response)
+{
+	raop_respond(conn, request, response, 400, "Bad Request");
 }
 
 #include "raop_handlers.h"
@@ -190,7 +321,7 @@ raop_apply_display_size(raop_t *raop, char **response_data, int *response_datale
 	displays_node = plist_dict_get_item(info_node, "displays");
 	display_node = displays_node != NULL
 		? plist_array_get_item(displays_node, 0) : NULL;
-	if (display_node != NULL) {
+	if (PLIST_IS_DICT(display_node)) {
 		plist_dict_set_item(display_node, "width",
 			plist_new_uint(raop->display_width));
 		plist_dict_set_item(display_node, "widthPixels",
@@ -225,109 +356,88 @@ conn_init(void *opaque, unsigned char *local, int locallen, unsigned char *remot
 
 	assert(raop);
 
+	if (local == NULL || remote == NULL || locallen <= 0 || remotelen <= 0) {
+		return NULL;
+	}
 	conn = calloc(1, sizeof(raop_conn_t));
 	if (!conn) {
 		return NULL;
 	}
 	conn->raop = raop;
-	conn->raop_rtp = NULL;
 	conn->fairplay = fairplay_init(raop->logger);
-	//fairplay_init2();
-	if (!conn->fairplay) {
-		free(conn);
-		return NULL;
-	}
 	conn->pairing = pairing_session_init(raop->pairing);
-	if (!conn->pairing) {
+	conn->local = malloc(locallen);
+	conn->remote = malloc(remotelen);
+	if (!conn->fairplay || !conn->pairing || !conn->local || !conn->remote ||
+		digest_generate_nonce(conn->nonce, sizeof(conn->nonce)) < 0) {
+		free(conn->local);
+		free(conn->remote);
+		pairing_session_destroy(conn->pairing);
 		fairplay_destroy(conn->fairplay);
 		free(conn);
 		return NULL;
 	}
-
-	if (locallen == 4) {
-		logger_log(conn->raop->logger, LOGGER_INFO,
-		           "Local: %d.%d.%d.%d",
-		           local[0], local[1], local[2], local[3]);
-	} else if (locallen == 16) {
-		logger_log(conn->raop->logger, LOGGER_INFO,
-		           "Local: %02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x",
-		           local[0], local[1], local[2], local[3], local[4], local[5], local[6], local[7],
-		           local[8], local[9], local[10], local[11], local[12], local[13], local[14], local[15]);
-	}
-	if (remotelen == 4) {
-		logger_log(conn->raop->logger, LOGGER_INFO,
-		           "Remote: %d.%d.%d.%d",
-		           remote[0], remote[1], remote[2], remote[3]);
-	} else if (remotelen == 16) {
-		logger_log(conn->raop->logger, LOGGER_INFO,
-		           "Remote: %02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x",
-		           remote[0], remote[1], remote[2], remote[3], remote[4], remote[5], remote[6], remote[7],
-		           remote[8], remote[9], remote[10], remote[11], remote[12], remote[13], remote[14], remote[15]);
-	}
-
-	conn->local = malloc(locallen);
-	assert(conn->local);
 	memcpy(conn->local, local, locallen);
-
-	conn->remote = malloc(remotelen);
-	assert(conn->remote);
 	memcpy(conn->remote, remote, remotelen);
-
 	conn->locallen = locallen;
 	conn->remotelen = remotelen;
-	digest_generate_nonce(conn->nonce, sizeof(conn->nonce));
-	logger_log(conn->raop->logger, LOGGER_INFO, "RAOP control connection opened");
+
+	if (remotelen == 4) {
+		logger_log(conn->raop->logger, LOGGER_INFO,
+		           "RAOP control connection opened from %d.%d.%d.%d",
+		           remote[0], remote[1], remote[2], remote[3]);
+	} else {
+		logger_log(conn->raop->logger, LOGGER_INFO, "RAOP control connection opened");
+	}
 
 	return conn;
 }
 
-static int raop_request_pin_approval(raop_conn_t *conn);
-static void raop_pairpin_fail(raop_conn_t *conn, http_request_t *request,
-	http_response_t **response);
+static int
+raop_address_equals(const unsigned char *address, int length, const raop_conn_t *conn)
+{
+	return length == conn->remotelen && length > 0 &&
+		memcmp(address, conn->remote, (size_t)length) == 0;
+}
 
 static int
-conn_require_password(raop_conn_t *conn, http_request_t *request,
-	http_response_t **response, const char *cseq)
+raop_pin_is_blocked(raop_conn_t *conn)
 {
-	const char *method = http_request_get_method(request);
-	const char *url = http_request_get_url(request);
-	const char *protocol = http_request_get_protocol(request);
-	const char *authorization = http_request_get_header(request, "Authorization");
-	char challenge[96];
+	const uint64_t now = raop_now_ms();
+	int i;
 
-	if (conn->raop->password[0] == '\0' || conn->authenticated) {
-		return 1;
-	}
-	if (!conn->pin_access_granted) {
-		if (!raop_request_pin_approval(conn)) {
-			raop_pairpin_fail(conn, request, response);
-			return 0;
+	for (i = 0; i < PIN_BLOCK_SLOTS; ++i) {
+		const raop_pin_block_t *block = &conn->raop->pin_blocks[i];
+		if (block->until > now && raop_address_equals(block->address, block->length, conn)) {
+			return 1;
 		}
-		conn->pin_access_granted = 1;
 	}
-
-	if (method != NULL && url != NULL &&
-		digest_is_valid("raop", conn->raop->password, conn->nonce,
-			method, url, authorization)) {
-		conn->authenticated = 1;
-		logger_log(conn->raop->logger, LOGGER_INFO,
-			"AirPlay PIN authentication accepted");
-		return 1;
-	}
-
-	snprintf(challenge, sizeof(challenge),
-		"Digest realm=\"raop\", nonce=\"%s\"", conn->nonce);
-	http_response_destroy(*response);
-	*response = http_response_init(protocol != NULL ? protocol : "RTSP/1.0",
-		401, "Unauthorized");
-	if (cseq != NULL) {
-		http_response_add_header(*response, "CSeq", cseq);
-	}
-	http_response_add_header(*response, "Server", "AirTunes/845.5.1");
-	http_response_add_header(*response, "WWW-Authenticate", challenge);
-	logger_log(conn->raop->logger, LOGGER_INFO,
-		"AirPlay PIN authentication required");
 	return 0;
+}
+
+static void
+raop_pin_block(raop_conn_t *conn)
+{
+	raop_pin_block_t *slot = &conn->raop->pin_blocks[0];
+	int i;
+
+	if (conn->remotelen <= 0 || conn->remotelen > (int)sizeof(slot->address)) {
+		return;
+	}
+	/* Reuse this sender's entry, else the one that expires first. */
+	for (i = 0; i < PIN_BLOCK_SLOTS; ++i) {
+		raop_pin_block_t *block = &conn->raop->pin_blocks[i];
+		if (raop_address_equals(block->address, block->length, conn)) {
+			slot = block;
+			break;
+		}
+		if (block->until < slot->until) {
+			slot = block;
+		}
+	}
+	memcpy(slot->address, conn->remote, (size_t)conn->remotelen);
+	slot->length = conn->remotelen;
+	slot->until = raop_now_ms() + PIN_BLOCK_MS;
 }
 
 static int
@@ -349,14 +459,14 @@ raop_remember_paired_client(raop_t *raop,
 	const unsigned char public_key[PINPAIR_ED25519_KEY_SIZE])
 {
 	if (raop_is_paired_client(raop, public_key)) return;
-	if (raop->paired_client_key_count < 10) {
+	if (raop->paired_client_key_count < MAX_PAIRED_CLIENTS) {
 		memcpy(raop->paired_client_keys[raop->paired_client_key_count++],
 			public_key, PINPAIR_ED25519_KEY_SIZE);
 		return;
 	}
 	memmove(raop->paired_client_keys, raop->paired_client_keys + 1,
 		(sizeof(raop->paired_client_keys) - PINPAIR_ED25519_KEY_SIZE));
-	memcpy(raop->paired_client_keys[9], public_key, PINPAIR_ED25519_KEY_SIZE);
+	memcpy(raop->paired_client_keys[MAX_PAIRED_CLIENTS - 1], public_key, PINPAIR_ED25519_KEY_SIZE);
 }
 
 static void
@@ -371,34 +481,56 @@ raop_reset_pin_pairing(raop_t *raop)
 static void
 raop_clear_pin_pairing_approval(raop_t *raop)
 {
-	raop->pin_pairing_approved = 0;
+	raop->pin_pairing_generation = 0;
 	raop->pin_pairing_remotelen = 0;
 	SecureZeroMemory(raop->pin_pairing_remote, sizeof(raop->pin_pairing_remote));
+}
+
+static LONG
+raop_pin_generation(raop_t *raop)
+{
+	return InterlockedCompareExchange(&raop->pin_generation, 0, 0);
+}
+
+static int
+raop_pin_approval_is_current(raop_t *raop, LONG generation, uint64_t approved_at)
+{
+	return generation != 0 && generation == raop_pin_generation(raop) &&
+		raop_now_ms() - approved_at < PIN_APPROVAL_LIFETIME_MS;
+}
+
+static int
+raop_conn_has_pin_approval(raop_conn_t *conn)
+{
+	return raop_pin_approval_is_current(conn->raop, conn->pin_approved_generation, conn->pin_approved_at);
 }
 
 static void
 raop_grant_pin_pairing_approval(raop_conn_t *conn)
 {
+	raop_t *raop = conn->raop;
 	int length = conn->remotelen;
+
 	if (length < 0) length = 0;
-	if (length > (int)sizeof(conn->raop->pin_pairing_remote)) {
-		length = sizeof(conn->raop->pin_pairing_remote);
+	if (length > (int)sizeof(raop->pin_pairing_remote)) {
+		length = sizeof(raop->pin_pairing_remote);
 	}
-	raop_clear_pin_pairing_approval(conn->raop);
+	raop_clear_pin_pairing_approval(raop);
 	if (length > 0) {
-		memcpy(conn->raop->pin_pairing_remote, conn->remote, length);
+		memcpy(raop->pin_pairing_remote, conn->remote, length);
 	}
-	conn->raop->pin_pairing_remotelen = length;
-	conn->raop->pin_pairing_approved = 1;
+	raop->pin_pairing_remotelen = length;
+	raop->pin_pairing_generation = conn->pin_approved_generation;
+	raop->pin_pairing_approved_at = conn->pin_approved_at;
 }
 
 static int
 raop_has_pin_pairing_approval(raop_conn_t *conn)
 {
-	return conn->raop->pin_pairing_approved &&
-		conn->raop->pin_pairing_remotelen == conn->remotelen &&
-		conn->remotelen > 0 &&
-		memcmp(conn->raop->pin_pairing_remote, conn->remote, conn->remotelen) == 0;
+	raop_t *raop = conn->raop;
+
+	return raop_pin_approval_is_current(raop, raop->pin_pairing_generation, raop->pin_pairing_approved_at) &&
+		raop_address_equals(raop->pin_pairing_remote, raop->pin_pairing_remotelen, conn);
 }
 
 static void
@@ -409,19 +541,138 @@ raop_format_remote_address(const raop_conn_t *conn, char address[64])
 			conn->remote[2], conn->remote[3]);
 		return;
 	}
-	strncpy(address, "Nearby device", 64);
+	snprintf(address, 64, "Nearby device");
 }
 
+/* Asks the user whether this sender may try the PIN. Returns 1 if it may.
+ * Blocks the control thread while the prompt is open, so it is never raised
+ * for a sender that was just refused. Callers make sure no other sender is
+ * streaming. */
 static int
 raop_request_pin_approval(raop_conn_t *conn)
 {
+	raop_t *raop = conn->raop;
 	char address[64] = { 0 };
-	if (conn->raop->password[0] == '\0' || conn->raop->callbacks.pin_request == NULL) {
+	LONG generation;
+
+	if (raop->password[0] == '\0') {
 		return 1;
 	}
-	raop_format_remote_address(conn, address);
-	return conn->raop->callbacks.pin_request(conn->raop->callbacks.cls, address,
-		conn->raop->password) != 0;
+	if (raop_conn_has_pin_approval(conn)) {
+		return 1;
+	}
+	if (raop_pin_is_blocked(conn)) {
+		logger_log(raop->logger, LOGGER_INFO, "Not asking again for a sender that was just refused");
+		return 0;
+	}
+	if (raop->callbacks.pin_request != NULL) {
+		/* The approval belongs to the PIN and generation it was asked for:
+		 * one that is withdrawn while the prompt is open never takes effect. */
+		generation = raop_pin_generation(raop);
+		raop_format_remote_address(conn, address);
+		if (raop->callbacks.pin_request(raop->callbacks.cls, address, raop->password) == 0) {
+			raop_pin_block(conn);
+			return 0;
+		}
+	} else {
+		generation = raop_pin_generation(raop);
+	}
+	conn->pin_approved_generation = generation;
+	conn->pin_approved_at = raop_now_ms();
+	return raop_conn_has_pin_approval(conn);
+}
+
+/* Replaces the PIN after too many wrong attempts. */
+static void
+raop_rotate_pin(raop_t *raop)
+{
+#ifdef WIN32
+	unsigned int value = 0;
+
+	if (BCryptGenRandom(NULL, (PUCHAR)&value, sizeof(value), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0) {
+		snprintf(raop->password, sizeof(raop->password), "%04u", (value % 9999U) + 1U);
+	}
+#endif
+	raop->pin_failures = 0;
+}
+
+/* Counts a wrong PIN. After too many of them nothing that was approved so far
+ * stays valid: the PIN is replaced, the sender is turned away for a while and
+ * its connection is closed. */
+static void
+raop_pin_failed(raop_conn_t *conn, http_response_t *response)
+{
+	raop_t *raop = conn->raop;
+
+	if (++raop->pin_failures < PIN_MAX_FAILURES) {
+		return;
+	}
+	logger_log(raop->logger, LOGGER_WARNING, "Too many wrong PIN attempts; the PIN was replaced");
+	InterlockedIncrement(&raop->pin_generation);
+	raop_reset_pin_pairing(raop);
+	raop_clear_pin_pairing_approval(raop);
+	raop_rotate_pin(raop);
+	raop_pin_block(conn);
+	http_response_set_disconnect(response, 1);
+}
+
+static void
+raop_pairpin_fail(raop_conn_t *conn, http_request_t *request,
+	http_response_t **response)
+{
+	raop_respond(conn, request, response, 470, "Client Authentication Failure");
+	logger_log(conn->raop->logger, LOGGER_WARNING,
+		"AirPlay PIN authentication failed");
+}
+
+/* Lets a SETUP through only for an authenticated connection. Returns 0 after
+ * preparing the response when it is not. */
+static int
+conn_require_password(raop_conn_t *conn, http_request_t *request,
+	http_response_t **response)
+{
+	const char *method = http_request_get_method(request);
+	const char *url = http_request_get_url(request);
+	const char *authorization = http_request_get_header(request, "Authorization");
+	char challenge[96];
+	int failed = 0;
+
+	if (conn->raop->password[0] == '\0' || conn->authenticated) {
+		return 1;
+	}
+	if (!raop_request_pin_approval(conn)) {
+		raop_pairpin_fail(conn, request, response);
+		return 0;
+	}
+
+	if (authorization != NULL) {
+		if (digest_is_valid("raop", conn->raop->password, conn->nonce,
+				method, url, authorization)) {
+			conn->authenticated = 1;
+			conn->raop->pin_failures = 0;
+			logger_log(conn->raop->logger, LOGGER_INFO,
+				"AirPlay PIN authentication accepted");
+			return 1;
+		}
+		failed = 1;
+	}
+
+	/* Every challenge gets its own nonce, so an answer cannot be replayed. */
+	if (digest_generate_nonce(conn->nonce, sizeof(conn->nonce)) < 0) {
+		raop_pairpin_fail(conn, request, response);
+		http_response_set_disconnect(*response, 1);
+		return 0;
+	}
+	snprintf(challenge, sizeof(challenge),
+		"Digest realm=\"raop\", nonce=\"%s\"", conn->nonce);
+	raop_respond(conn, request, response, 401, "Unauthorized");
+	http_response_add_header(*response, "WWW-Authenticate", challenge);
+	if (failed) {
+		raop_pin_failed(conn, *response);
+	}
+	logger_log(conn->raop->logger, LOGGER_INFO,
+		"AirPlay PIN authentication required");
+	return 0;
 }
 
 static void
@@ -433,47 +684,33 @@ raop_prepare_paired_session(raop_conn_t *conn, http_request_t *request)
 	/* A PIN-paired sender may open pair-verify on a new HTTP connection.
 	 * Its Ed25519 key is in the first pair-verify message. */
 	data = (unsigned char *)http_request_get_data(request, &data_len);
-	if (data_len == 4 + 32 + PINPAIR_ED25519_KEY_SIZE && data[0] == 1 &&
+	if (data != NULL && data_len == 4 + 32 + PINPAIR_ED25519_KEY_SIZE && data[0] == 1 &&
 		raop_is_paired_client(conn->raop, data + 4 + 32)) {
 		pairing_session_set_setup_status(conn->pairing);
 	}
 }
 
 static void
-raop_pairpin_fail(raop_conn_t *conn, http_request_t *request,
+raop_handler_pairpinstart(raop_conn_t *conn, http_request_t *request,
 	http_response_t **response)
 {
-	const char *cseq = http_request_get_header(request, "CSeq");
-	const char *protocol = http_request_get_protocol(request);
-	http_response_destroy(*response);
-	*response = http_response_init(protocol != NULL ? protocol : "RTSP/1.0",
-		470, "Client Authentication Failure");
-	if (cseq != NULL) {
-		http_response_add_header(*response, "CSeq", cseq);
-	}
-	http_response_add_header(*response, "Server", "AirTunes/845.5.1");
-	logger_log(conn->raop->logger, LOGGER_WARNING,
-		"AirPlay PIN authentication failed");
-}
-
-static void
-raop_handler_pairpinstart(raop_conn_t *conn, http_request_t *request,
-	http_response_t **response, char **response_data, int *response_datalen)
-{
-	(void)response_data;
-	(void)response_datalen;
 	if (conn->raop->password[0] == '\0') {
 		logger_log(conn->raop->logger, LOGGER_WARNING,
 			"Ignoring PIN pairing request while PIN protection is disabled");
 		return;
 	}
-	raop_reset_pin_pairing(conn->raop);
-	raop_clear_pin_pairing_approval(conn->raop);
+	/* The prompt blocks the control thread; never let it stall the sender
+	 * that is streaming. */
+	if (!raop_session_available(conn)) {
+		raop_respond_busy(conn, request, response);
+		return;
+	}
 	if (!raop_request_pin_approval(conn)) {
 		raop_pairpin_fail(conn, request, response);
 		return;
 	}
-	conn->pin_access_granted = 1;
+	/* Only an approved sender replaces a pairing that is under way. */
+	raop_reset_pin_pairing(conn->raop);
 	raop_grant_pin_pairing_approval(conn);
 	logger_log(conn->raop->logger, LOGGER_INFO,
 		"Apple device PIN pairing approved");
@@ -492,13 +729,14 @@ raop_handler_pairsetup_pin(raop_conn_t *conn, http_request_t *request,
 	plist_t proof_node;
 	plist_t epk_node;
 	plist_t auth_tag_node;
+	uint32_t result_len = 0;
 
 	if (conn->raop->password[0] == '\0' || !raop_has_pin_pairing_approval(conn)) {
 		raop_pairpin_fail(conn, request, response);
 		return;
 	}
 	data = http_request_get_data(request, &data_len);
-	if (data == NULL || data_len <= 0) {
+	if (data == NULL || data_len <= 0 || data_len > MAX_PLIST_SIZE) {
 		raop_pairpin_fail(conn, request, response);
 		return;
 	}
@@ -550,7 +788,8 @@ raop_handler_pairsetup_pin(raop_conn_t *conn, http_request_t *request,
 			PINPAIR_PUBLIC_KEY_SIZE));
 		plist_dict_set_item(result, "salt", plist_new_data((const char *)salt,
 			PINPAIR_SALT_SIZE));
-		plist_to_bin(result, response_data, (uint32_t *)response_datalen);
+		plist_to_bin(result, response_data, &result_len);
+		*response_datalen = *response_data != NULL ? (int)result_len : 0;
 		plist_free(result);
 		http_response_add_header(*response, "Content-Type",
 			"application/x-apple-binary-plist");
@@ -589,14 +828,17 @@ raop_handler_pairsetup_pin(raop_conn_t *conn, http_request_t *request,
 			SecureZeroMemory(server_proof, sizeof(server_proof));
 			// A mistyped PIN is recoverable. Keep this receiver-side SRP context
 			// and this device's approval so iOS can send a new proof (or begin a
-			// fresh /pair-setup-pin exchange) after the user corrects the code.
+			// fresh /pair-setup-pin exchange) after the user corrects the code,
+			// until too many attempts have failed.
 			raop_pairpin_fail(conn, request, response);
+			raop_pin_failed(conn, *response);
 			return;
 		}
 		result = plist_new_dict();
 		plist_dict_set_item(result, "proof", plist_new_data((const char *)server_proof,
 			PINPAIR_PROOF_SIZE));
-		plist_to_bin(result, response_data, (uint32_t *)response_datalen);
+		plist_to_bin(result, response_data, &result_len);
+		*response_datalen = *response_data != NULL ? (int)result_len : 0;
 		plist_free(result);
 		http_response_add_header(*response, "Content-Type",
 			"application/x-apple-binary-plist");
@@ -646,6 +888,7 @@ raop_handler_pairsetup_pin(raop_conn_t *conn, http_request_t *request,
 		}
 		raop_remember_paired_client(conn->raop, paired_client_key);
 		conn->authenticated = 1;
+		conn->raop->pin_failures = 0;
 		pairing_session_set_setup_status(conn->pairing);
 		raop_reset_pin_pairing(conn->raop);
 		raop_clear_pin_pairing_approval(conn->raop);
@@ -654,7 +897,8 @@ raop_handler_pairsetup_pin(raop_conn_t *conn, http_request_t *request,
 			PINPAIR_ED25519_KEY_SIZE));
 		plist_dict_set_item(result, "authTag", plist_new_data((const char *)server_auth_tag,
 			PINPAIR_AUTH_TAG_SIZE));
-		plist_to_bin(result, response_data, (uint32_t *)response_datalen);
+		plist_to_bin(result, response_data, &result_len);
+		*response_datalen = *response_data != NULL ? (int)result_len : 0;
 		plist_free(result);
 		http_response_add_header(*response, "Content-Type",
 			"application/x-apple-binary-plist");
@@ -673,11 +917,11 @@ static void
 conn_request(void *ptr, http_request_t *request, http_response_t **response)
 {
 	raop_conn_t *conn = ptr;
-    logger_log(conn->raop->logger, LOGGER_DEBUG, "conn_request");
 	const char *method;
 	const char *url;
 	const char *protocol;
 	const char *cseq;
+	raop_handler_t handler = NULL;
 
 	char *response_data = NULL;
 	int response_datalen = 0;
@@ -695,30 +939,24 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 	if (cseq != NULL) {
 		http_response_add_header(*response, "CSeq", cseq);
 	}
-	//http_response_add_header(*response, "Apple-Jack-Status", "connected; type=analog");
 	http_response_add_header(*response, "Server", "AirTunes/845.5.1");
 
 	logger_log(conn->raop->logger, LOGGER_DEBUG, "Handling request %s with URL %s", method, url);
 	// While one sender streams, others are refused before any password prompt.
 	if (!strcmp(method, "SETUP") && !raop_session_available(conn)) {
-		raop_respond_busy(conn, protocol, cseq, response);
+		raop_respond_busy(conn, request, response);
+		http_response_finish(*response, NULL, 0);
 		return;
 	}
 	// AirPlay's password prompt is triggered by the first SETUP. Pairing and
 	// capability requests must remain available so the sender can reach it.
 	if (!strcmp(method, "SETUP") &&
-		!conn_require_password(conn, request, response, cseq)) {
+		!conn_require_password(conn, request, response)) {
 		http_response_finish(*response, NULL, 0);
 		return;
 	}
-	if (!strcmp(method, "SETUP") && !raop_claim_session(conn)) {
-		raop_respond_busy(conn, protocol, cseq, response);
-		return;
-	}
-	raop_handler_t handler = NULL;
 	if (!strcmp(method, "POST") && !strcmp(url, "/pair-pin-start")) {
-		raop_handler_pairpinstart(conn, request, response,
-			&response_data, &response_datalen);
+		raop_handler_pairpinstart(conn, request, response);
 	} else if (!strcmp(method, "POST") && !strcmp(url, "/pair-setup-pin")) {
 		raop_handler_pairsetup_pin(conn, request, response,
 			&response_data, &response_datalen);
@@ -761,35 +999,12 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 		}
 	} else if (!strcmp(method, "TEARDOWN")) {
 		handler = &raop_handler_teardown;
-		//http_response_add_header(*response, "Connection", "close");
-		//if (conn->raop_rtp) {
-		//	/* Destroy our RTP session */
-		//	raop_rtp_destroy(conn->raop_rtp);
-		//	conn->raop_rtp = NULL;
-		//}
-  //      if (conn->raop_rtp_mirror) {
-  //          /* Destroy our mirror session */
-  //          raop_rtp_mirror_destroy(conn->raop_rtp_mirror);
-  //          conn->raop_rtp_mirror = NULL;
-  //      }
 	} else {
 		logger_log(conn->raop->logger, LOGGER_WARNING,
 		           "Unhandled RAOP control request %s %s", method, url);
 	}
-	if (!strcmp(method, "SETUP") || !strcmp(method, "RECORD") || !strcmp(method, "SET_PARAMETER")) {
-		char names[512] = "";
-		int count = http_request_get_header_count(request);
-		for (int i = 0; i < count; ++i) {
-			const char *name = http_request_get_header_name(request, i);
-			if (name != NULL && strlen(names) + strlen(name) + 2 < sizeof(names)) {
-				strcat(names, " ");
-				strcat(names, name);
-			}
-		}
-		logger_log(conn->raop->logger, LOGGER_DEBUG, "%s headers:%s", method, names);
-	}
 	if (handler != NULL) {
-		handler(conn, request, *response, &response_data, &response_datalen);
+		handler(conn, request, response, &response_data, &response_datalen);
 		/* Senders that support remote control send these on audio session
 		 * requests; the first SETUP creates the session that keeps them. */
 		const char *dacp_id = http_request_get_header(request, "DACP-ID");
@@ -816,11 +1031,19 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 		}
 	}
 	http_response_finish(*response, response_data, response_datalen);
-	if (response_data) {
-		free(response_data);
-		response_data = NULL;
-		response_datalen = 0;
-	}
+	free(response_data);
+}
+
+static int
+conn_idle(void *ptr, unsigned int idle_ms)
+{
+	raop_conn_t *conn = ptr;
+
+	/* A sender with a session answers TCP keep-alive probes for as long as it
+	 * is there, and one whose user is typing the PIN is given the time its
+	 * approval lasts. Anything else that stays silent only holds a slot. */
+	return !conn->announced && !raop_conn_has_pin_approval(conn) &&
+		idle_ms >= IDLE_CONNECTION_TIMEOUT_MS;
 }
 
 static void
@@ -828,16 +1051,11 @@ conn_destroy(void *ptr)
 {
 	raop_conn_t *conn = ptr;
 	logger_log(conn->raop->logger, LOGGER_INFO, "RAOP control connection closed");
+
+	/* This is done in case TEARDOWN was not called */
+	raop_conn_destroy_streams(conn);
 	raop_release_session(conn);
 
-	if (conn->raop_rtp) {
-		/* This is done in case TEARDOWN was not called */
-		raop_rtp_destroy(conn->raop_rtp);
-	}
-    if (conn->raop_rtp_mirror) {
-        /* This is done in case TEARDOWN was not called */
-        raop_rtp_mirror_destroy(conn->raop_rtp_mirror);
-    }
 	free(conn->local);
 	free(conn->remote);
 	pairing_session_destroy(conn->pairing);
@@ -855,38 +1073,25 @@ raop_t *
 raop_init_with_seed(int max_clients, raop_callbacks_t *callbacks, const unsigned char pairing_seed[32])
 {
 	raop_t *raop;
-	pairing_t *pairing;
-	httpd_t *httpd;
 	httpd_callbacks_t httpd_cbs;
 
-	assert(callbacks);
-	assert(max_clients > 0);
-	assert(max_clients < 100);
+	/* Validate the callbacks structure */
+	if (!callbacks || !callbacks->audio_process) {
+		return NULL;
+	}
 
 	/* Initialize the network */
 	if (netutils_init() < 0) {
 		return NULL;
 	}
 
-	/* Validate the callbacks structure */
-	if (!callbacks->audio_process) {
-		return NULL;
-	}
-
 	/* Allocate the raop_t structure */
 	raop = calloc(1, sizeof(raop_t));
 	if (!raop) {
+		netutils_cleanup();
 		return NULL;
 	}
-
-	/* Initialize the logger */
-	raop->logger = logger_init();
-	pairing = pairing_seed ? pairing_init_seed(pairing_seed) : pairing_init_generate();
-	if (!pairing) {
-		logger_destroy(raop->logger);
-		free(raop);
-		return NULL;
-	}
+	raop->pin_generation = 1;
 
 	/* Set HTTP callbacks to our handlers */
 	memset(&httpd_cbs, 0, sizeof(httpd_cbs));
@@ -894,20 +1099,30 @@ raop_init_with_seed(int max_clients, raop_callbacks_t *callbacks, const unsigned
 	httpd_cbs.conn_init = &conn_init;
 	httpd_cbs.conn_request = &conn_request;
 	httpd_cbs.conn_destroy = &conn_destroy;
+	httpd_cbs.conn_idle = &conn_idle;
 
-	/* Initialize the http daemon */
-	httpd = httpd_init(raop->logger, &httpd_cbs, max_clients);
-	if (!httpd) {
-		pairing_destroy(pairing);
-		logger_destroy(raop->logger);
+	raop->logger = logger_init();
+	if (raop->logger) {
+		raop->pairing = pairing_seed ? pairing_init_seed(pairing_seed) : pairing_init_generate();
+		raop->httpd = httpd_init(raop->logger, &httpd_cbs, max_clients);
+		MUTEX_CREATE(raop->owner_mutex);
+	}
+	if (!raop->logger || !raop->pairing || !raop->httpd || !raop->owner_mutex) {
+		if (raop->owner_mutex) {
+			MUTEX_DESTROY(raop->owner_mutex);
+		}
+		httpd_destroy(raop->httpd);
+		pairing_destroy(raop->pairing);
+		if (raop->logger) {
+			logger_destroy(raop->logger);
+		}
 		free(raop);
+		netutils_cleanup();
 		return NULL;
 	}
-	MUTEX_CREATE(raop->owner_mutex);
+
 	/* Copy callbacks structure */
 	memcpy(&raop->callbacks, callbacks, sizeof(raop_callbacks_t));
-	raop->pairing = pairing;
-	raop->httpd = httpd;
 	raop->display_width = GLOBAL_DISPLAY_WIDTH;
 	raop->display_height = GLOBAL_DISPLAY_HEIGHT;
 	return raop;
@@ -921,6 +1136,7 @@ raop_destroy(raop_t *raop)
 
 		raop_reset_pin_pairing(raop);
 		raop_clear_pin_pairing_approval(raop);
+		SecureZeroMemory(raop->password, sizeof(raop->password));
 		pairing_destroy(raop->pairing);
 		httpd_destroy(raop->httpd);
 		logger_destroy(raop->logger);
@@ -935,19 +1151,16 @@ raop_destroy(raop_t *raop)
 void
 raop_disconnect_session(raop_t *raop)
 {
-	raop_conn_t *owner;
-
 	assert(raop);
 
-	/* The httpd thread takes owner_mutex while removing a connection, so the
-	 * lock is released before closing; the pointer is only compared there. */
+	/* The control thread releases the session under owner_mutex before it
+	 * frees the connection, so the owner stays valid while the lock is held. */
 	MUTEX_LOCK(raop->owner_mutex);
-	owner = raop->owner_conn;
-	MUTEX_UNLOCK(raop->owner_mutex);
-	if (owner != NULL) {
+	if (raop->owner_conn != NULL) {
 		logger_log(raop->logger, LOGGER_INFO, "Disconnecting the active sender");
-		httpd_close_connection(raop->httpd, owner);
+		httpd_close_connection(raop->httpd, raop->owner_conn);
 	}
+	MUTEX_UNLOCK(raop->owner_mutex);
 }
 
 int
@@ -989,20 +1202,6 @@ raop_set_port(raop_t *raop, unsigned short port)
     raop->port = port;
 }
 
-unsigned short
-raop_get_port(raop_t *raop)
-{
-    assert(raop);
-    return raop->port;
-}
-
-void *
-raop_get_callback_cls(raop_t *raop)
-{
-    assert(raop);
-    return raop->callbacks.cls;
-}
-
 void
 raop_set_log_callback(raop_t *raop, raop_log_callback_t callback, void *cls)
 {
@@ -1018,11 +1217,20 @@ raop_set_password(raop_t *raop, const char *password)
 
 	raop_reset_pin_pairing(raop);
 	raop_clear_pin_pairing_approval(raop);
+	InterlockedIncrement(&raop->pin_generation);
+	raop->pin_failures = 0;
 	memset(raop->password, 0, sizeof(raop->password));
 	if (password != NULL) {
-		strncpy(raop->password, password, MAX_PASSWORD_LEN - 1);
-		raop->password[MAX_PASSWORD_LEN - 1] = '\0';  // Ensure null-termination
+		strncpy(raop->password, password, MAX_PASSWORD_LEN);
 	}
+}
+
+void
+raop_revoke_pin_approval(raop_t *raop)
+{
+	assert(raop);
+
+	InterlockedIncrement(&raop->pin_generation);
 }
 
 void
@@ -1064,9 +1272,12 @@ void raop_log(raop_t* raop, int level, const char* fmt, ...)
 int
 raop_start(raop_t *raop, unsigned short *port)
 {
+	int ret;
+
 	assert(raop);
 	assert(port);
-	return httpd_start(raop->httpd, port);
+	ret = httpd_start(raop->httpd, port);
+	return ret == HTTPD_ERROR_PORT_IN_USE ? RAOP_ERROR_PORT_IN_USE : ret;
 }
 
 void

@@ -19,33 +19,20 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+/* Modified for AirPlayServer: built into a static library, so nothing is
+ * exported. */
+
 #ifndef PLIST_H
 #define PLIST_H
 
-#ifdef HAVE_CONFIG_H
-#include <config.h>
-#endif
-
 #include "plist/plist.h"
-
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <sys/time.h>
 
 #ifdef _MSC_VER
 #pragma warning(disable:4996)
 #pragma warning(disable:4244)
 #endif
 
-#ifdef WIN32
-  #define PLIST_API __declspec( dllexport )
-#else
-  #ifdef HAVE_FVISIBILITY
-    #define PLIST_API __attribute__((visibility("default")))
-  #else
-    #define PLIST_API
-  #endif
-#endif
+#define PLIST_API
 
 struct plist_data_s
 {

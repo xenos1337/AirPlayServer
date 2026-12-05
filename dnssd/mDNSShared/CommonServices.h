@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+// Modified for AirPlayServer. Every change is marked with a "Modified for AirPlayServer" comment.
+
 //---------------------------------------------------------------------------------------------------------------------------
 /*!	@header		CommonServices
 
@@ -311,6 +313,8 @@ extern "C" {
 
 // TARGET_RT_LITTLE_ENDIAN
 
+// Modified for AirPlayServer: _M_X64, _M_ARM64 and __x86_64__ are added to the test below. It only knew 32-bit x86,
+// so 64-bit Windows builds were taken to be big-endian.
 #if ( !defined( TARGET_RT_LITTLE_ENDIAN ) )
     #if ( MIPSEL || IL_LITTLE_ENDIAN || defined( __LITTLE_ENDIAN__ )                                         || \
     ( defined(   BYTE_ORDER ) && defined(   LITTLE_ENDIAN ) && (   BYTE_ORDER ==   LITTLE_ENDIAN ) )   || \

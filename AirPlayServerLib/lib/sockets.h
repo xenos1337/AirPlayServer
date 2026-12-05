@@ -17,6 +17,9 @@
 
 #if defined(WIN32)
 typedef int socklen_t;
+/* A Windows socket handle is pointer-sized and must not be kept in an int. */
+typedef SOCKET socket_handle_t;
+#define SOCKET_HANDLE_INVALID INVALID_SOCKET
 
 #ifndef SHUT_RD
 #  define SHUT_RD SD_RECEIVE
@@ -36,6 +39,9 @@ typedef int socklen_t;
 #define WSAENOMEM WSA_NOT_ENOUGH_MEMORY
 
 #else
+
+typedef int socket_handle_t;
+#define SOCKET_HANDLE_INVALID (-1)
 
 #define closesocket close
 #define ioctlsocket ioctl

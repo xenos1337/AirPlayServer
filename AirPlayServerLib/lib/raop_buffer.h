@@ -20,8 +20,6 @@
 
 typedef struct raop_buffer_s raop_buffer_t;
 
-typedef int (*raop_resend_cb_t)(void *opaque, unsigned short seqno, unsigned short count);
-
 raop_buffer_t *raop_buffer_init(logger_t *logger,
                                 const unsigned char *aeskey,
                                 const unsigned char *aesiv,
@@ -33,13 +31,19 @@ raop_buffer_t *raop_buffer_init(logger_t *logger,
 #define RAOP_COMPRESSION_AAC_LC  4
 #define RAOP_COMPRESSION_AAC_ELD 8
 
-/* Replaces the decoder; only call while no audio thread uses the buffer. */
+/* Returns 0 if the buffer already decodes this format, 1 if the decoder has
+ * to be replaced for it and -1 if the compression type cannot be decoded. */
+int raop_buffer_check_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame);
+/* Replaces the decoder if the format differs; only call while no audio thread
+ * uses the buffer. Returns 0 on success and -1 if the format cannot be
+ * decoded. */
 int raop_buffer_set_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame);
 
+/* Decrypts and decodes one RTP packet. Returns 1 if it was stored, 0 if it
+ * was ignored and -1 if it is invalid. */
 int raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned short datalen, raop_callbacks_t *callbacks);
-const void *raop_buffer_dequeue(raop_buffer_t *raop_buffer, int *length, unsigned int* pts, int no_resend, 
+const void *raop_buffer_dequeue(raop_buffer_t *raop_buffer, int *length, unsigned int* pts,
     uint32_t* sample_rate, uint16_t* channels, uint16_t* bits_per_sample);
-void raop_buffer_handle_resends(raop_buffer_t *raop_buffer, raop_resend_cb_t resend_cb, void *opaque);
 void raop_buffer_flush(raop_buffer_t *raop_buffer, int next_seq);
 void raop_buffer_destroy(raop_buffer_t *raop_buffer);
 

@@ -20,6 +20,10 @@
 
 /*
 	File:		ALACDecoder.cpp
+
+	Modified for AirPlayServer, December 2026: the decoder checks the sample
+	count of partial frames, the shift flag and the input that is left before
+	it reads or writes. The changes are marked "AirPlayServer".
 */
 
 #include <stdlib.h>
@@ -36,6 +40,17 @@
 
 // constants/data
 const uint32_t kMaxBitDepth = 32;			// max allowed bit depth is 32
+
+// AirPlayServer: unpc_block() touches up to 31 entries of its buffers whatever the frame length is
+const uint32_t kMinBufferEntries = 32;
+
+// AirPlayServer: the bits between the read position and the end of the buffer
+static inline uint64_t BitsLeft( const BitBuffer * bits )
+{
+	if ( bits->cur >= bits->end )
+		return 0;
+	return ((uint64_t)(bits->end - bits->cur) * 8) - bits->bitIndex;
+}
 
 
 // prototypes
@@ -131,12 +146,15 @@ int32_t ALACDecoder::Init( void * inMagicCookie, uint32_t inMagicCookieSize )
         
         RequireAction( mConfig.compatibleVersion <= kALACVersion, return kALAC_ParamError; );
 
+        // AirPlayServer: never allocate less than the predictor uses
+        uint32_t bufferEntries = (mConfig.frameLength > kMinBufferEntries) ? mConfig.frameLength : kMinBufferEntries;
+
         // allocate mix buffers
-        mMixBufferU = (int32_t *) calloc( mConfig.frameLength * sizeof(int32_t), 1 );
-        mMixBufferV = (int32_t *) calloc( mConfig.frameLength * sizeof(int32_t), 1 );
+        mMixBufferU = (int32_t *) calloc( bufferEntries, sizeof(int32_t) );
+        mMixBufferV = (int32_t *) calloc( bufferEntries, sizeof(int32_t) );
 
         // allocate dynamic predictor buffer
-        mPredictor = (int32_t *) calloc( mConfig.frameLength * sizeof(int32_t), 1 );
+        mPredictor = (int32_t *) calloc( bufferEntries, sizeof(int32_t) );
 
         // "shift off" buffer shares memory with predictor buffer
         mShiftBuffer = (uint16_t *) mPredictor;
@@ -201,6 +219,10 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 	RequireAction( (bits != nil) && (sampleBuffer != nil) && (outNumSamples != nil), return kALAC_ParamError; );
 	RequireAction( numChannels > 0, return kALAC_ParamError; );
 
+	// AirPlayServer: the caller's buffer holds numSamples per channel and the decoding buffers one frame
+	const uint32_t maxSamples = numSamples;
+	RequireAction( maxSamples <= mConfig.frameLength, return kALAC_ParamError; );
+
 	mActiveElements = 0;
 	channelIndex	= 0;
 	
@@ -224,6 +246,10 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 			case ID_SCE:
 			case ID_LFE:
 			{
+				// AirPlayServer: if decoding this channel would take us over the max channels limit, bail
+				if ( (channelIndex + 1) > numChannels )
+					goto NoMoreChannels;
+
 				// mono/LFE channel
 				elementInstanceTag = BitBufferReadSmall( bits, 4 );
 				mActiveElements |= (1u << elementInstanceTag);
@@ -239,6 +265,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				
 				bytesShifted = (headerByte >> 1) & 0x3u;
 				RequireAction( bytesShifted != 3, status = kALAC_ParamError; goto Exit; );
+				// AirPlayServer: the shifted bits must leave something to decode
+				RequireAction( (bytesShifted * 8u) < mConfig.bitDepth, status = kALAC_ParamError; goto Exit; );
 
 				shift = bytesShifted * 8;
 
@@ -251,6 +279,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				{
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
+					// AirPlayServer: a frame is never longer than the buffers
+					RequireAction( numSamples <= maxSamples, status = kALAC_ParamError; goto Exit; );
 				}
 
 				if ( escapeFlag == 0 )
@@ -274,6 +304,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					// if shift active, skip the the shift buffer but remember where it starts
 					if ( bytesShifted != 0 )
 					{
+						// AirPlayServer: the shifted values must be in the buffer
+						RequireAction( BitsLeft( bits ) >= (uint64_t)(bytesShifted * 8) * numSamples, status = kALAC_ParamError; goto Exit; );
 						shiftBits = *bits;
 						BitBufferAdvance( bits, (bytesShifted * 8) * numSamples ); 
 					}
@@ -299,6 +331,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					//Assert( bytesShifted == 0 );
 
 					// uncompressed frame, copy data into the mix buffer to use common output code
+					// AirPlayServer: the samples must be in the buffer
+					RequireAction( BitsLeft( bits ) >= (uint64_t)chanBits * numSamples, status = kALAC_ParamError; goto Exit; );
 					shift = 32 - chanBits;
 					if ( chanBits <= 16 )
 					{
@@ -390,6 +424,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				
 				bytesShifted = (headerByte >> 1) & 0x3u;
 				RequireAction( bytesShifted != 3, status = kALAC_ParamError; goto Exit; );
+				// AirPlayServer: the shifted bits must leave something to decode
+				RequireAction( (bytesShifted * 8u) < mConfig.bitDepth, status = kALAC_ParamError; goto Exit; );
 
 				shift = bytesShifted * 8;
 
@@ -402,6 +438,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				{
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
+					// AirPlayServer: a frame is never longer than the buffers
+					RequireAction( numSamples <= maxSamples, status = kALAC_ParamError; goto Exit; );
 				}
 
 				if ( escapeFlag == 0 )
@@ -433,6 +471,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					// if shift active, skip the interleaved shifted values but remember where they start
 					if ( bytesShifted != 0 )
 					{
+						// AirPlayServer: the shifted values must be in the buffer
+						RequireAction( BitsLeft( bits ) >= (uint64_t)(bytesShifted * 8) * 2 * numSamples, status = kALAC_ParamError; goto Exit; );
 						shiftBits = *bits;
 						BitBufferAdvance( bits, (bytesShifted * 8) * 2 * numSamples );
 					}
@@ -475,6 +515,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 
 					// uncompressed frame, copy data into the mix buffers to use common output code
 					chanBits = mConfig.bitDepth;
+					// AirPlayServer: the samples must be in the buffer
+					RequireAction( BitsLeft( bits ) >= (uint64_t)chanBits * 2 * numSamples, status = kALAC_ParamError; goto Exit; );
 					shift = 32 - chanBits;
 					if ( chanBits <= 16 )
 					{
@@ -643,6 +685,8 @@ int32_t ALACDecoder::FillElement( BitBuffer * bits )
 	if ( count == 15 )
 		count += (int16_t) BitBufferReadSmall( bits, 8 ) - 1;
 
+	// AirPlayServer: do not move past the end of the buffer
+	RequireAction( BitsLeft( bits ) >= (uint64_t)count * 8, return kALAC_ParamError; );
 	BitBufferAdvance( bits, count * 8 );
 
 	RequireAction( bits->cur <= bits->end, return kALAC_ParamError; );
@@ -675,6 +719,8 @@ int32_t ALACDecoder::DataStreamElement( BitBuffer * bits )
 		BitBufferByteAlign( bits, false );
 
 	// skip the data bytes
+	// AirPlayServer: do not move past the end of the buffer
+	RequireAction( BitsLeft( bits ) >= (uint64_t)count * 8, return kALAC_ParamError; );
 	BitBufferAdvance( bits, count * 8 );
 
 	RequireAction( bits->cur <= bits->end, return kALAC_ParamError; );

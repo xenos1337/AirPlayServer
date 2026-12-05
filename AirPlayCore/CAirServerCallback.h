@@ -24,9 +24,6 @@ public:
 	virtual void videoSenderPausedChanged(bool paused,
 		const char* remoteName, const char* remoteDeviceId);
 
-	virtual void videoPlay(char* url, double volume, double startPos);
-	virtual void videoGetPlayInfo(double* duration, double* position, double* rate);
-
 	// Audio volume control (volume in dB: 0.0 = max, -144.0 = mute)
 	virtual void setVolume(float volume, const char* remoteName, const char* remoteDeviceId);
 	virtual bool requestPinApproval(const char* remoteAddress, const char* pin);
@@ -44,8 +41,15 @@ public:
 	virtual void trackInfoChanged(const char* title, const char* artist, const char* album);
 	virtual void coverArtChanged(const unsigned char* data, int size);
 	virtual void remoteControlChanged(bool available);
+	virtual void audioFlushed(const char* remoteName, const char* remoteDeviceId);
 
 protected:
+	// Media and stream control are only taken from the device whose session
+	// is open, that is between connected() and disconnected().
+	bool isSessionDevice(const char* remoteDeviceId);
+
 	CSDLPlayer* m_pPlayer;
+	SRWLOCK m_sessionLock;  // Guards m_sessionOpen and m_chRemoteDeviceId
+	bool m_sessionOpen;
 	char m_chRemoteDeviceId[128];
 };

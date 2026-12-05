@@ -4,10 +4,16 @@
 #include <string.h>
 
 #include "compat.h"
+#include "digest.h"
 #include "utils.h"
 #include "crypto/crypto.h"
 
-void
+#ifdef WIN32
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#endif
+
+static void
 digest_md5_to_hex(const unsigned char *md5buf, char *md5hex)
 {
 	int i;
@@ -17,7 +23,7 @@ digest_md5_to_hex(const unsigned char *md5buf, char *md5hex)
 	}
 }
 
-void
+static void
 digest_get_response(const char *username, const char *realm,
                     const char *password, const char *nonce,
                     const char *method, const char *uri,
@@ -29,26 +35,26 @@ digest_get_response(const char *username, const char *realm,
 
 	/* Calculate first inner MD5 hash */
 	MD5_Init(&md5ctx);
-	MD5_Update(&md5ctx, (const unsigned char *)username, strlen(username));
+	MD5_Update(&md5ctx, (const unsigned char *)username, (int)strlen(username));
 	MD5_Update(&md5ctx, (const unsigned char *)":", 1);
-	MD5_Update(&md5ctx, (const unsigned char *)realm, strlen(realm));
+	MD5_Update(&md5ctx, (const unsigned char *)realm, (int)strlen(realm));
 	MD5_Update(&md5ctx, (const unsigned char *)":", 1);
-	MD5_Update(&md5ctx, (const unsigned char *)password, strlen(password));
+	MD5_Update(&md5ctx, (const unsigned char *)password, (int)strlen(password));
 	MD5_Final(md5buf, &md5ctx);
 	digest_md5_to_hex(md5buf, md5hex);
 
 	/* Calculate second inner MD5 hash */
 	MD5_Init(&md5ctx);
-	MD5_Update(&md5ctx, (const unsigned char *)method, strlen(method));
+	MD5_Update(&md5ctx, (const unsigned char *)method, (int)strlen(method));
 	MD5_Update(&md5ctx, (const unsigned char *)":", 1);
-	MD5_Update(&md5ctx, (const unsigned char *)uri, strlen(uri));
+	MD5_Update(&md5ctx, (const unsigned char *)uri, (int)strlen(uri));
 	MD5_Final(md5buf, &md5ctx);
 
 	/* Calculate outer MD5 hash */
 	MD5_Init(&md5ctx);
 	MD5_Update(&md5ctx, (const unsigned char *)md5hex, sizeof(md5hex));
 	MD5_Update(&md5ctx, (const unsigned char *)":", 1);
-	MD5_Update(&md5ctx, (const unsigned char *)nonce, strlen(nonce));
+	MD5_Update(&md5ctx, (const unsigned char *)nonce, (int)strlen(nonce));
 	MD5_Update(&md5ctx, (const unsigned char *)":", 1);
 	digest_md5_to_hex(md5buf, md5hex);
 	MD5_Update(&md5ctx, (const unsigned char *)md5hex, sizeof(md5hex));
@@ -58,23 +64,35 @@ digest_get_response(const char *username, const char *realm,
 	digest_md5_to_hex(md5buf, response);
 }
 
-void
+int
 digest_generate_nonce(char *result, int resultlen)
 {
-	MD5_CTX md5ctx;
-	unsigned char md5buf[MD5_SIZE];
-	char md5hex[MD5_SIZE*2];
-	unsigned int time;
+	unsigned char random[MD5_SIZE];
+	char hex[MD5_SIZE*2];
 
-	SYSTEM_GET_TIME(time);
-
-	MD5_Init(&md5ctx);
-	MD5_Update(&md5ctx, (unsigned char *)&time, sizeof(time));
-	MD5_Final(md5buf, &md5ctx);
-	digest_md5_to_hex(md5buf, md5hex);
-
+	if (resultlen < (int)sizeof(hex) + 1) {
+		return -1;
+	}
+#ifdef WIN32
+	if (BCryptGenRandom(NULL, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+		return -1;
+	}
+#else
+	{
+		FILE *source = fopen("/dev/urandom", "rb");
+		size_t count = source ? fread(random, 1, sizeof(random), source) : 0;
+		if (source) {
+			fclose(source);
+		}
+		if (count != sizeof(random)) {
+			return -1;
+		}
+	}
+#endif
+	digest_md5_to_hex(random, hex);
 	memset(result, 0, resultlen);
-	strncpy(result, md5hex, resultlen-1);
+	memcpy(result, hex, sizeof(hex));
+	return 0;
 }
 
 int
@@ -85,7 +103,7 @@ digest_is_valid(const char *our_realm, const char *password,
 	char *auth;
 	char *current;
 	char *value;
-	int success;
+	int success = 0;
 
 	/* Get values from authorization */
 	char *username = NULL;
@@ -115,6 +133,10 @@ digest_is_valid(const char *our_realm, const char *password,
 	while ((value = utils_strsep(&current, ",")) != NULL) {
 		char *first, *last;
 
+		if (*value == '\0') {
+			continue;
+		}
+
 		/* Find first and last characters */
 		first = value;
 		last = value+strlen(value)-1;
@@ -141,23 +163,23 @@ digest_is_valid(const char *our_realm, const char *password,
 		}
 	}
 
-	if (!username || !realm || !nonce || !uri || !response) {
-		free(auth);
-		return 0;
-	}
-	if (strcmp(realm, our_realm) || strcmp(nonce, our_nonce) || strcmp(uri, our_uri)) {
-		free(auth);
-		return 0;
-	}
+	if (username && realm && nonce && uri && response &&
+		!strcmp(realm, our_realm) && !strcmp(nonce, our_nonce) && !strcmp(uri, our_uri) &&
+		strlen(response) == MD5_SIZE*2) {
+		unsigned char difference = 0;
+		int i;
 
-	/* Calculate our response */
-	memset(our_response, 0, sizeof(our_response));
-	digest_get_response(username, realm, password, nonce,
-	                    method, uri, our_response);
-	success = !strcmp(response, our_response);
+		/* Calculate our response */
+		memset(our_response, 0, sizeof(our_response));
+		digest_get_response(username, realm, password, nonce,
+		                    method, uri, our_response);
+		/* Compare without stopping at the first difference. */
+		for (i = 0; i < MD5_SIZE*2; i++) {
+			difference |= (unsigned char)(response[i] ^ our_response[i]);
+		}
+		success = difference == 0;
+	}
 	free(auth);
 
 	return success;
 }
-
-

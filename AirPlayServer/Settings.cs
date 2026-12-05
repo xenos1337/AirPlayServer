@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Security;
 using System.Text;
@@ -15,7 +16,9 @@ internal sealed class Settings
     public const int MinReceiverHeight = 360;
     public const int MaxReceiverWidth = 7680;
     public const int MaxReceiverHeight = 4320;
-    public const int MaxNameBytes = 255;
+
+    // What the receiver calls itself when it has no usable name.
+    public const string FallbackReceiverName = "AirPlay Receiver";
 
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "AirPlayServer";
@@ -46,6 +49,7 @@ internal sealed class Settings
     public bool ScreenCastCropToVideo = true;
     public bool RequirePin;
     public bool HidePin = true;
+    // The volume the user last chose; see MainWindow for the one in effect.
     public int LocalVolume = 100;
     public bool CheckForUpdates = true;
     public string IgnoredVersion = "";
@@ -118,49 +122,48 @@ internal sealed class Settings
         }
         settings.ShowControls = overlayState != OverlayHidden;
 
+        if (settings.ini.LoadFailed)
+        {
+            // The file is there but could not be read, so these are the
+            // defaults. They only replace it once the user changes one of them.
+            settings.Store();
+            settings.ini.MarkUnchanged();
+        }
         return settings;
     }
 
-    public void Save()
+    // Returns false with the reason if the file could not be written.
+    public bool TrySave(out string error)
     {
-        if (Native.IsValidName(DeviceName))
-        {
-            Write("General", "DeviceName", DeviceName);
-        }
-        Write("Security", "RequirePin", Flag(RequirePin));
-        Write("Security", "HidePin", Flag(HidePin));
-        Write("Security", "PinProtected", null);
-        Write("General", "QualityPreset", QualityPreset.ToString());
-        Write("General", "AutoFullscreenOnConnect", Flag(AutoFullscreenOnConnect));
-        Write("General", "MinimizeOnClose", Flag(MinimizeOnClose));
-        Write("General", "HideToTrayOnDisconnect", Flag(HideToTrayOnDisconnect));
-        Write("Display", "MatchReceiverMonitor", Flag(MatchReceiverMonitor));
-        Write("Display", "CustomWidth", CustomWidth.ToString());
-        Write("Display", "CustomHeight", CustomHeight.ToString());
-        Write("ScreenCast", "Enabled", Flag(ScreenCastEnabled));
-        Write("ScreenCast", "HideInterface", Flag(ScreenCastHideInterface));
-        Write("ScreenCast", "CropToVideo", Flag(ScreenCastCropToVideo));
-        Write("General", "OverlayState", (ShowControls ? OverlayExpanded : OverlayHidden).ToString());
-        Write("General", "ShowOverlay", Flag(ShowControls));
-        Write("Audio", "LocalVolume", LocalVolume.ToString());
-        Write("Updates", "CheckForUpdates", Flag(CheckForUpdates));
-        Write("Updates", "IgnoredVersion", IgnoredVersion.Length > 0 ? IgnoredVersion : null);
+        Store();
         try
         {
             ini.Save();
+            error = "";
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            error = e.Message;
+            return false;
         }
     }
 
-    // The receiver name in effect: the saved one, or the host name.
+    // The receiver name in effect: the saved one, or the PC name, or the name
+    // the receiver itself falls back to when it cannot advertise either.
     public string ReceiverName(string hostName)
     {
-        return DeviceName.Length > 0 && Native.IsValidName(DeviceName) ? DeviceName : hostName;
+        return DeviceName.Length > 0 && Native.IsValidName(DeviceName) ? DeviceName : DefaultReceiverName(hostName);
     }
 
-    public unsafe ApConfig ToConfig(string hostName)
+    // The name used while no receiver name is set.
+    public static string DefaultReceiverName(string hostName)
+    {
+        return hostName.Length > 0 && Native.IsValidName(hostName) ? hostName : FallbackReceiverName;
+    }
+
+    // localVolume is the volume in effect, which is not always the saved one.
+    public unsafe ApConfig ToConfig(string hostName, int localVolume)
     {
         ApConfig config = new()
         {
@@ -171,10 +174,11 @@ internal sealed class Settings
             Quality = QualityPreset,
             ScreenCast = ScreenCastEnabled ? 1 : 0,
             ScreenCastCrop = ScreenCastCropToVideo ? 1 : 0,
-            LocalVolume = LocalVolume,
+            LocalVolume = localVolume,
         };
+        // A name the receiver accepts is never longer than this.
         byte[] name = Encoding.UTF8.GetBytes(ReceiverName(hostName));
-        int length = Math.Min(name.Length, MaxNameBytes);
+        int length = Math.Min(name.Length, Native.NameMaxBytes);
         for (int i = 0; i < length; i++)
         {
             config.DeviceName[i] = name[i];
@@ -183,12 +187,19 @@ internal sealed class Settings
         return config;
     }
 
+    // Whether this exe is the one started at sign-in. An entry left behind by
+    // a copy that has since moved does not count.
     public static bool QueryAutoStart()
     {
+        if (Environment.ProcessPath is not string path)
+        {
+            return false;
+        }
         try
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey);
-            return key?.GetValue(RunValue) is string command && command.Length > 0;
+            return key?.GetValue(RunValue) is string command &&
+                command.StartsWith($"\"{path}\"", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException)
         {
@@ -201,13 +212,13 @@ internal sealed class Settings
         try
         {
             using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (enabled)
-            {
-                key.SetValue(RunValue, $"\"{Environment.ProcessPath}\" --tray", RegistryValueKind.String);
-            }
-            else
+            if (!enabled)
             {
                 key.DeleteValue(RunValue, false);
+            }
+            else if (Environment.ProcessPath is string path)
+            {
+                key.SetValue(RunValue, $"\"{path}\" --tray", RegistryValueKind.String);
             }
         }
         catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException)
@@ -215,12 +226,43 @@ internal sealed class Settings
         }
     }
 
+    private void Store()
+    {
+        Write("General", "DeviceName", DeviceName.Length > 0 ? DeviceName : null);
+        Write("Security", "RequirePin", Flag(RequirePin));
+        Write("Security", "HidePin", Flag(HidePin));
+        Write("Security", "PinProtected", null);
+        Write("General", "QualityPreset", Number(QualityPreset));
+        Write("General", "AutoFullscreenOnConnect", Flag(AutoFullscreenOnConnect));
+        Write("General", "MinimizeOnClose", Flag(MinimizeOnClose));
+        Write("General", "HideToTrayOnDisconnect", Flag(HideToTrayOnDisconnect));
+        Write("Display", "MatchReceiverMonitor", Flag(MatchReceiverMonitor));
+        Write("Display", "CustomWidth", Number(CustomWidth));
+        Write("Display", "CustomHeight", Number(CustomHeight));
+        Write("ScreenCast", "Enabled", Flag(ScreenCastEnabled));
+        Write("ScreenCast", "HideInterface", Flag(ScreenCastHideInterface));
+        Write("ScreenCast", "CropToVideo", Flag(ScreenCastCropToVideo));
+        Write("General", "OverlayState", Number(ShowControls ? OverlayExpanded : OverlayHidden));
+        Write("General", "ShowOverlay", Flag(ShowControls));
+        Write("Audio", "LocalVolume", Number(LocalVolume));
+        Write("Updates", "CheckForUpdates", Flag(CheckForUpdates));
+        Write("Updates", "IgnoredVersion", IgnoredVersion.Length > 0 ? IgnoredVersion : null);
+    }
+
     private static bool ParseLegacyFlag(string value)
     {
-        return int.TryParse(value, out int number) && number != 0;
+        return TryParseNumber(value, out int number) && number != 0;
     }
 
     private static string Flag(bool value) => value ? "1" : "0";
+
+    // The file holds plain digits whatever the regional settings are.
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static bool TryParseNumber(string? text, out int value)
+    {
+        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
 
     private string ReadString(string section, string key, string fallback)
     {
@@ -229,7 +271,7 @@ internal sealed class Settings
 
     private int ReadInt(string section, string key, int fallback)
     {
-        return int.TryParse(ini.Get(section, key), out int value) ? value : fallback;
+        return TryParseNumber(ini.Get(section, key), out int value) ? value : fallback;
     }
 
     private void Write(string section, string key, string? value)

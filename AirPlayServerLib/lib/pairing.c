@@ -17,6 +17,7 @@
 #include <assert.h>
 
 #include "pairing.h"
+#include "compat.h"
 #include "curve25519/curve25519.h"
 #include "ed25519/ed25519.h"
 #include "ed25519/sha512.h"
@@ -64,6 +65,8 @@ derive_key_internal(pairing_session_t *session, const unsigned char *salt, unsig
 	sha512_final(&ctx, hash);
 
 	memcpy(key, hash, keylen);
+	SecureZeroMemory(&ctx, sizeof(ctx));
+	SecureZeroMemory(hash, sizeof(hash));
 	return 0;
 }
 
@@ -71,11 +74,14 @@ pairing_t *
 pairing_init_generate()
 {
 	unsigned char seed[32];
+	pairing_t *pairing;
 
 	if (ed25519_create_seed(seed)) {
 		return NULL;
 	}
-	return pairing_init_seed(seed);
+	pairing = pairing_init_seed(seed);
+	SecureZeroMemory(seed, sizeof(seed));
+	return pairing;
 }
 
 pairing_t *
@@ -151,6 +157,8 @@ int
 pairing_session_handshake(pairing_session_t *session, const unsigned char ecdh_key[32], const unsigned char ed_key[32])
 {
 	unsigned char ecdh_priv[32];
+	unsigned char nonzero = 0;
+	int i;
 
 	assert(session);
 
@@ -165,6 +173,15 @@ pairing_session_handshake(pairing_session_t *session, const unsigned char ecdh_k
 	memcpy(session->ed_theirs, ed_key, 32);
 	curve25519_donna(session->ecdh_ours, ecdh_priv, kCurve25519BasePoint);
 	curve25519_donna(session->ecdh_secret, ecdh_priv, session->ecdh_theirs);
+	SecureZeroMemory(ecdh_priv, sizeof(ecdh_priv));
+
+	/* A low-order public key gives a secret the peer can predict. */
+	for (i = 0; i < 32; i++) {
+		nonzero |= session->ecdh_secret[i];
+	}
+	if (!nonzero) {
+		return -3;
+	}
 
 	session->status = STATUS_HANDSHAKE;
 	return 0;
@@ -183,18 +200,6 @@ pairing_session_get_public_key(pairing_session_t *session, unsigned char ecdh_ke
 	return 0;
 }
 
-int
-pairing_session_get_peer_public_key(pairing_session_t *session, unsigned char ed_key[32])
-{
-	assert(session);
-
-	if (session->status != STATUS_HANDSHAKE && session->status != STATUS_FINISHED) {
-		return -1;
-	}
-
-	memcpy(ed_key, session->ed_theirs, 32);
-	return 0;
-}
 
 int
 pairing_session_get_signature(pairing_session_t *session, unsigned char signature[64])
@@ -217,10 +222,13 @@ pairing_session_get_signature(pairing_session_t *session, unsigned char signatur
 	ed25519_sign(signature, sig_msg, sizeof(sig_msg), session->ed_ours, session->ed_private);
 
 	/* Then encrypt the result with keys derived from the shared secret */
-	derive_key_internal(session, (const unsigned char *) SALT_KEY, strlen(SALT_KEY), key, sizeof(key));
-	derive_key_internal(session, (const unsigned char *) SALT_IV, strlen(SALT_IV), iv, sizeof(key));
+	derive_key_internal(session, (const unsigned char *) SALT_KEY, (unsigned int)strlen(SALT_KEY), key, sizeof(key));
+	derive_key_internal(session, (const unsigned char *) SALT_IV, (unsigned int)strlen(SALT_IV), iv, sizeof(iv));
 	AES_ctr_set_key(&aes_ctx, key, iv, AES_MODE_128);
 	AES_ctr_encrypt(&aes_ctx, signature, signature, 64);
+	SecureZeroMemory(key, sizeof(key));
+	SecureZeroMemory(iv, sizeof(iv));
+	SecureZeroMemory(&aes_ctx, sizeof(aes_ctx));
 	return 0;
 }
 
@@ -240,12 +248,15 @@ pairing_session_finish(pairing_session_t *session, const unsigned char signature
 	}
 
 	/* First decrypt the signature with keys derived from the shared secret */
-	derive_key_internal(session, (const unsigned char *) SALT_KEY, strlen(SALT_KEY), key, sizeof(key));
-	derive_key_internal(session, (const unsigned char *) SALT_IV, strlen(SALT_IV), iv, sizeof(key));
+	derive_key_internal(session, (const unsigned char *) SALT_KEY, (unsigned int)strlen(SALT_KEY), key, sizeof(key));
+	derive_key_internal(session, (const unsigned char *) SALT_IV, (unsigned int)strlen(SALT_IV), iv, sizeof(iv));
 	AES_ctr_set_key(&aes_ctx, key, iv, AES_MODE_128);
 	/* One fake round for the initial handshake encryption */
 	AES_ctr_encrypt(&aes_ctx, sig_buffer, sig_buffer, 64);
 	AES_ctr_encrypt(&aes_ctx, signature, sig_buffer, 64);
+	SecureZeroMemory(key, sizeof(key));
+	SecureZeroMemory(iv, sizeof(iv));
+	SecureZeroMemory(&aes_ctx, sizeof(aes_ctx));
 
 	/* Then verify the signature with public ECDH keys of both parties */
 	memcpy(&sig_msg[0], session->ecdh_theirs, 32);
@@ -280,11 +291,17 @@ pairing_session_get_remote_public_key(pairing_session_t *session,
 void
 pairing_session_destroy(pairing_session_t *session)
 {
-	free(session);
+	if (session) {
+		SecureZeroMemory(session, sizeof(pairing_session_t));
+		free(session);
+	}
 }
 
 void
 pairing_destroy(pairing_t *pairing)
 {
-	free(pairing);
+	if (pairing) {
+		SecureZeroMemory(pairing, sizeof(pairing_t));
+		free(pairing);
+	}
 }

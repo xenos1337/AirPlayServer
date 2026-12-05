@@ -40,8 +40,6 @@ typedef HANDLE cond_handle_t;
 #define COND_SIGNAL(handle) if (handle != NULL) { SetEvent(handle); }
 #define COND_DESTROY(handle) if (handle != NULL) { CloseHandle(handle); handle = NULL;}
 
-int pthread_cond_timedwait(cond_handle_t* __cond, mutex_handle_t* __mutex, const struct timespec* __timeout);
-
 #else /* Use pthread library */
 
 #include <pthread.h>
@@ -70,5 +68,9 @@ typedef pthread_cond_t cond_handle_t;
 #define COND_DESTROY(handle) pthread_cond_destroy(&(handle))
 
 #endif
+
+/* Waits with the locked mutex released until the condition is signalled or
+ * timeout_ms have passed. Returns 0 when it was signalled, 1 on timeout. */
+int cond_wait_ms(cond_handle_t *cond, mutex_handle_t *mutex, unsigned int timeout_ms);
 
 #endif /* THREADS_H */

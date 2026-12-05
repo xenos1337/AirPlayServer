@@ -33,10 +33,20 @@ logger_t *
 logger_init()
 {
 	logger_t *logger = calloc(1, sizeof(logger_t));
-	assert(logger);
+	if (!logger) {
+		return NULL;
+	}
 
 	MUTEX_CREATE(logger->lvl_mutex);
 	MUTEX_CREATE(logger->cb_mutex);
+#ifdef WIN32
+	if (!logger->lvl_mutex || !logger->cb_mutex) {
+		if (logger->lvl_mutex) MUTEX_DESTROY(logger->lvl_mutex);
+		if (logger->cb_mutex) MUTEX_DESTROY(logger->cb_mutex);
+		free(logger);
+		return NULL;
+	}
+#endif
 
 	logger->level = LOGGER_WARNING;
 	logger->callback = NULL;
@@ -46,6 +56,9 @@ logger_init()
 void
 logger_destroy(logger_t *logger)
 {
+	if (!logger) {
+		return;
+	}
 	MUTEX_DESTROY(logger->lvl_mutex);
 	MUTEX_DESTROY(logger->cb_mutex);
 	free(logger);
@@ -72,36 +85,6 @@ logger_set_callback(logger_t *logger, logger_callback_t callback, void *cls)
 	MUTEX_UNLOCK(logger->cb_mutex);
 }
 
-static char *
-logger_utf8_to_local(const char *str)
-{
-	char *ret = NULL;
-
-/* FIXME: This is only implemented on Windows for now */
-#if defined(_WIN32) || defined(_WIN64)
-	int wclen, mblen;
-	WCHAR *wcstr;
-	BOOL failed;
-
-	wclen = MultiByteToWideChar(CP_UTF8, 0, str, -1, NULL, 0);
-	wcstr = malloc(sizeof(WCHAR) * wclen);
-	MultiByteToWideChar(CP_UTF8, 0, str, -1, wcstr, wclen);
-
-	mblen = WideCharToMultiByte(CP_ACP, 0, wcstr, wclen, NULL, 0, NULL, &failed);
-	if (failed) {
-		/* Invalid characters in input, conversion failed */
-		free(wcstr);
-		return NULL;
-	}
-
-	ret = malloc(sizeof(CHAR) * mblen);
-	WideCharToMultiByte(CP_ACP, 0, wcstr, wclen, ret, mblen, NULL, NULL);
-	free(wcstr);
-#endif
-
-	return ret;
-}
-
 void
 logger_log(logger_t *logger, int level, const char *fmt, ...)
 {
@@ -120,20 +103,13 @@ logger_log(logger_t *logger, int level, const char *fmt, ...)
 	vsnprintf(buffer, sizeof(buffer)-1, fmt, ap);
 	va_end(ap);
 
+	/* The callback runs with the lock held: once logger_set_callback() has
+	 * returned, the previous callback is not running any more. */
 	MUTEX_LOCK(logger->cb_mutex);
 	if (logger->callback) {
 		logger->callback(logger->cls, level, buffer);
-		MUTEX_UNLOCK(logger->cb_mutex);
 	} else {
-		char *local;
-		MUTEX_UNLOCK(logger->cb_mutex);
-		local = logger_utf8_to_local(buffer);
-		if (local) {
-			fprintf(stderr, "%s\n", local);
-			free(local);
-		} else {
-			fprintf(stderr, "%s\n", buffer);
-		}
+		fprintf(stderr, "%s\n", buffer);
 	}
+	MUTEX_UNLOCK(logger->cb_mutex);
 }
-

@@ -23,7 +23,12 @@
 ptrarray_t *ptr_array_new(int capacity)
 {
 	ptrarray_t *pa = (ptrarray_t*)malloc(sizeof(ptrarray_t));
+	if (!pa) return NULL;
 	pa->pdata = (void**)malloc(sizeof(void*) * capacity);
+	if (!pa->pdata) {
+		free(pa);
+		return NULL;
+	}
 	pa->capacity = capacity;
 	pa->capacity_step = (capacity > 4096) ? 4096 : capacity;
 	pa->len = 0;
@@ -44,7 +49,9 @@ void ptr_array_add(ptrarray_t *pa, void *data)
 	if (!pa || !pa->pdata || !data) return;
 	size_t remaining = pa->capacity-pa->len;
 	if (remaining == 0) {
-		pa->pdata = realloc(pa->pdata, sizeof(void*) * (pa->capacity + pa->capacity_step));
+		void **pdata = realloc(pa->pdata, sizeof(void*) * (pa->capacity + pa->capacity_step));
+		if (!pdata) return;
+		pa->pdata = pdata;
 		pa->capacity += pa->capacity_step;
 	}
 	pa->pdata[pa->len] = data;

@@ -26,6 +26,8 @@ typedef struct bytearray_t {
 	void *data;
 	size_t len;
 	size_t capacity;
+	/* Set once the array could not grow; later appends are dropped. */
+	int failed;
 } bytearray_t;
 
 bytearray_t *byte_array_new(size_t initial);

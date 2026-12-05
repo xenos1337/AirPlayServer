@@ -19,6 +19,8 @@
     - Use StackWalk on Windows to optionally print stack frames.
  */
 
+// Modified for AirPlayServer. Every change is marked with a "Modified for AirPlayServer" comment.
+
 #if 0
 #pragma mark == Includes ==
 #endif
@@ -242,11 +244,9 @@ DEBUG_EXPORT OSStatus   DebugInitialize( DebugOutputType inType, ... )
         #if ( TARGET_OS_MAC )
         type = kDebugOutputTypeMacOSXLog;
         #elif ( TARGET_OS_WIN32 && !TARGET_OS_WINDOWS_CE )
-            #if ( DEBUG_FPRINTF_ENABLED )
-        type = kDebugOutputTypeFPrintF;
-            #else
+        // Modified for AirPlayServer: always the debugger. The fprintf output allocates a console window, which
+        // this code must not do as part of a DLL (it appeared on the first failed require in a Debug build).
         type = kDebugOutputTypeWindowsDebugger;
-            #endif
         #elif ( TARGET_API_MAC_OSX_KERNEL )
             #if ( DEBUG_MAC_OS_X_IOLOG_ENABLED )
         type = kDebugOutputTypeMacOSXIOLog;

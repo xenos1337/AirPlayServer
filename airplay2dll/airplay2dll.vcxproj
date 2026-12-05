@@ -103,8 +103,8 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableUAC>false</EnableUAC>
-      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)plist\lib\$(PlatformTarget);$(ExternalDir)ffmpeg\lib\$(PlatformTarget);C:\msys64\mingw32\lib\gcc\i686-w64-mingw32\9.2.0</AdditionalLibraryDirectories>
-      <AdditionalDependencies>ws2_32.lib;winmm.lib;libplist.a;AirPlayLib.lib;avcodec.lib;swscale.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)ffmpeg\lib\$(PlatformTarget)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>ws2_32.lib;winmm.lib;AirPlayLib.lib;avcodec.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
       <Command>xcopy /y /e $(OutDir)$(ProjectName).dll $(AirPlayServerDir)bin\$(PlatformTarget)\
@@ -127,8 +127,8 @@ xcopy /y /e $(ExternalDir)ffmpeg\lib\$(PlatformTarget)\*.dll $(AirPlayServerDir)
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableUAC>false</EnableUAC>
-      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)plist\lib\$(PlatformTarget);$(ExternalDir)ffmpeg\lib\$(PlatformTarget);C:\msys64\mingw32\lib\gcc\i686-w64-mingw32\9.2.0</AdditionalLibraryDirectories>
-      <AdditionalDependencies>ws2_32.lib;winmm.lib;libplist.a;AirPlayLib.lib;avcodec.lib;swscale.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)ffmpeg\lib\$(PlatformTarget)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>ws2_32.lib;winmm.lib;AirPlayLib.lib;avcodec.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
       <Command>xcopy /y /e $(OutDir)$(ProjectName).dll $(AirPlayServerDir)bin\$(PlatformTarget)\
@@ -155,8 +155,8 @@ xcopy /y /e $(ExternalDir)ffmpeg\lib\$(PlatformTarget)\*.dll $(AirPlayServerDir)
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableUAC>false</EnableUAC>
-      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)plist\lib\$(PlatformTarget);$(ExternalDir)ffmpeg\lib\$(PlatformTarget);C:\msys64\mingw32\lib\gcc\i686-w64-mingw32\9.2.0</AdditionalLibraryDirectories>
-      <AdditionalDependencies>ws2_32.lib;winmm.lib;libplist.a;AirPlayLib.lib;avcodec.lib;swscale.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)ffmpeg\lib\$(PlatformTarget)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>ws2_32.lib;winmm.lib;AirPlayLib.lib;avcodec.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
@@ -184,8 +184,8 @@ xcopy /y /e $(ExternalDir)ffmpeg\lib\$(PlatformTarget)\*.dll $(AirPlayServerDir)
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableUAC>false</EnableUAC>
-      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)plist\lib\$(PlatformTarget);$(ExternalDir)ffmpeg\lib\$(PlatformTarget);C:\msys64\mingw32\lib\gcc\i686-w64-mingw32\9.2.0</AdditionalLibraryDirectories>
-      <AdditionalDependencies>ws2_32.lib;winmm.lib;libplist.a;AirPlayLib.lib;avcodec.lib;swscale.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(OutDir);$(AirPlayLibOutputDir);$(ExternalDir)ffmpeg\lib\$(PlatformTarget)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>ws2_32.lib;winmm.lib;AirPlayLib.lib;avcodec.lib;avutil.lib;legacy_stdio_definitions.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
       <Command>xcopy /y /e $(OutDir)$(ProjectName).dll $(AirPlayServerDir)bin\$(PlatformTarget)\
@@ -198,7 +198,6 @@ xcopy /y /e $(ExternalDir)ffmpeg\lib\$(PlatformTarget)\*.dll $(AirPlayServerDir)
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="FgAirplayChannel.cpp" />
     <ClCompile Include="src\Airplay2Export.cpp" />
-    <ClCompile Include="src\CAutoLock.cpp" />
     <ClCompile Include="src\FgAirplayServer.cpp" />
   </ItemGroup>
   <ItemGroup>

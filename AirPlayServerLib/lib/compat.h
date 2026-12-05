@@ -31,33 +31,12 @@
 #include <pthread.h>
 #endif
 
-#include "memalign.h"
 #include "sockets.h"
 #include "threads.h"
 
 
 #ifdef WIN32
 #define strdup(A)               _strdup(A)
-extern const __int64 DELTA_EPOCH_IN_MICROSECS;
-
-/* IN UNIX the use of the timezone struct is obsolete;
- I don't know why you use it. See http://linux.about.com/od/commands/l/blcmdl2_gettime.htm
- But if you want to use this structure to know about GMT(UTC) diffrence from your local time
- it will be next: tz_minuteswest is the real diffrence in minutes from GMT(UTC) and a tz_dsttime is a flag
- indicates whether daylight is now in use
-*/
-struct timezone
-{
-    __int32  tz_minuteswest; /* minutes W of Greenwich */
-    BOOL  tz_dsttime;     /* type of dst correction */
-};
-//
-//struct timeval2 {
-//    __int32    tv_sec;         /* seconds */
-//    __int32    tv_usec;        /* microseconds */
-//};
-
-int gettimeofday(struct timeval* tv/*in*/, struct timezone* tz/*in*/);
 #endif // WIN32
 
 #endif

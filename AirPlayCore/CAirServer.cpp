@@ -3,9 +3,12 @@
 #include "CAirServerCallback.h"
 #include "FgUtf8Utils.h"
 
+// A name CFgUtf8Utils::IsReceiverNameValid accepts must not be too long for
+// the receiver.
+static_assert(AP_NAME_MAX_BYTES <= AIRPLAY_NAME_MAX_BYTES, "receiver name limits differ");
+
 CAirServer::CAirServer()
 	: m_pCallback(NULL)
-    , m_pPlayer(NULL)
     , m_pServer(NULL)
 {
     m_pCallback = new CAirServerCallback();
@@ -17,53 +20,39 @@ CAirServer::~CAirServer()
     delete m_pCallback;
 }
 
-bool getHostName(char hostName[512]) 
+static std::string getHostName()
 {
-	WSADATA wsaData;
-	WSAStartup(MAKEWORD(2, 2), &wsaData);
-
-	gethostname(hostName, 511);
-	if (strlen(hostName) > 0)
+	wchar_t hostName[256] = {};
+	DWORD size = ARRAYSIZE(hostName);
+	if (!::GetComputerNameExW(ComputerNameDnsHostname, hostName, &size) || hostName[0] == L'\0')
 	{
-		return true;
-	}
-	else
-	{
-		DWORD n = 511;
-
-		if (::GetComputerNameA(hostName, &n))
+		size = ARRAYSIZE(hostName);
+		if (!::GetComputerNameW(hostName, &size))
 		{
-			if (n > 2)
-			{
-				hostName[n] = '\0';
-				return true;
-			}
+			return std::string();
 		}
 	}
-	return false;
+	return CFgUtf8Utils::UTF16_To_UTF8(hostName);
 }
 
-void CAirServer::start(CSDLPlayer* pPlayer, const char* serverName,
+int CAirServer::start(CSDLPlayer* pPlayer, const char* serverName,
 	const char* password, unsigned int displayWidth, unsigned int displayHeight)
 {
     stop();
-    m_pPlayer = pPlayer;
     m_pCallback->setPlayer(pPlayer);
-	char hostName[512];
-	memset(hostName, 0, sizeof(hostName));
-	getHostName(hostName);
-	
-	char finalServerName[1024] = { 0 };
-	if (serverName != NULL && strlen(serverName) > 0) {
-		sprintf_s(finalServerName, 1024, "%s", serverName);
-	} else {
-		sprintf_s(finalServerName, 1024, "%s", hostName);
+
+	std::string finalServerName = (serverName != NULL && strlen(serverName) > 0)
+		? std::string(serverName) : getHostName();
+	if (!CFgUtf8Utils::IsReceiverNameValid(finalServerName.c_str())) {
+		finalServerName = "AirPlay Receiver";
 	}
-	if (!CFgUtf8Utils::IsReceiverNameValid(finalServerName)) {
-		strcpy_s(finalServerName, "AirPlay Receiver");
-	}
-    m_pServer = fgServerStartWithDisplay(finalServerName, 5001, 7001,
+    m_pServer = fgServerStartWithDisplay(finalServerName.c_str(), 5001, 7001,
 		m_pCallback, password, displayWidth, displayHeight);
+	if (m_pServer != NULL) {
+		return FG_SERVER_OK;
+	}
+	int error = fgServerLastStartError();
+	return error != FG_SERVER_OK ? error : FG_SERVER_ERROR_OTHER;
 }
 
 void CAirServer::stop()
@@ -74,25 +63,26 @@ void CAirServer::stop()
     }
 }
 
-void CAirServer::restart(const char* serverName, const char* password,
-	unsigned int displayWidth, unsigned int displayHeight)
+int CAirServer::health() const
 {
-    if (m_pPlayer != NULL) {
-        start(m_pPlayer, serverName, password, displayWidth, displayHeight);
-    }
+	return m_pServer != NULL ? fgServerGetHealth(m_pServer) : FG_SERVER_ERROR_OTHER;
 }
 
 void CAirServer::disconnectSender()
 {
-	fgServerDisconnect(m_pServer);
+	if (m_pServer != NULL) {
+		fgServerDisconnect(m_pServer);
+	}
+}
+
+void CAirServer::revokePinApproval()
+{
+	if (m_pServer != NULL) {
+		fgServerRevokePinApproval(m_pServer);
+	}
 }
 
 bool CAirServer::sendRemoteCommand(const char* command)
 {
 	return m_pServer != NULL && fgServerRemoteCommand(m_pServer, command) != 0;
-}
-
-float CAirServer::setVideoScale(float fRatio)
-{
-    return fgServerScale(m_pServer, fRatio);
 }

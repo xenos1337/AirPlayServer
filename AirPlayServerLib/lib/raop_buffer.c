@@ -29,7 +29,6 @@
 #include <stdint.h>
 #include <sha512.h>
 #include "crypto/crypto.h"
-#include "aes.h"
 #include "compat.h"
 #include "stream.h"
 
@@ -47,6 +46,7 @@
 typedef struct {
 	AVCodecContext *context;
 	AVFrame *frame;
+	AVPacket *packet;
 } raop_aac_decoder_t;
 
 typedef struct {
@@ -99,8 +99,6 @@ struct raop_buffer_s {
 	void *buffer;
 };
 
-/* period size 480 samples */
-#define N_SAMPLE 480
 
 static void
 log_ffmpeg_error(logger_t *logger, int level, const char *message, int error)
@@ -118,6 +116,7 @@ destroy_ffmpeg_aac_decoder(raop_aac_decoder_t *decoder)
 	if (!decoder) {
 		return;
 	}
+	av_packet_free(&decoder->packet);
 	av_frame_free(&decoder->frame);
 	avcodec_free_context(&decoder->context);
 	free(decoder);
@@ -149,7 +148,8 @@ create_ffmpeg_aac_decoder(logger_t *logger, int compression)
 	}
 	decoder->context = avcodec_alloc_context3(codec);
 	decoder->frame = av_frame_alloc();
-	if (!decoder->context || !decoder->frame) {
+	decoder->packet = av_packet_alloc();
+	if (!decoder->context || !decoder->frame || !decoder->packet) {
 		logger_log(logger, LOGGER_ERR,
 			"FFmpeg AAC decoder initialization failed: allocation error");
 		destroy_ffmpeg_aac_decoder(decoder);
@@ -273,14 +273,18 @@ decode_ffmpeg_aac(raop_aac_decoder_t *decoder, logger_t *logger,
 	int output_capacity, int *output_length, uint32_t *sample_rate,
 	uint16_t *channels, uint16_t *bits_per_sample)
 {
-	AVPacket packet = {0};
 	int ret;
 
-	packet.data = (unsigned char *)packet_data;
-	packet.size = packet_size;
+	/* The packet borrows the caller's buffer, which has the zeroed padding
+	 * FFmpeg expects behind it. */
+	av_packet_unref(decoder->packet);
+	decoder->packet->data = (unsigned char *)packet_data;
+	decoder->packet->size = packet_size;
 	av_frame_unref(decoder->frame);
 
-	ret = avcodec_send_packet(decoder->context, &packet);
+	ret = avcodec_send_packet(decoder->context, decoder->packet);
+	decoder->packet->data = NULL;
+	decoder->packet->size = 0;
 	if (ret < 0) {
 		log_ffmpeg_error(logger, LOGGER_ERR,
 			"FFmpeg AAC decode error while submitting a packet", ret);
@@ -383,6 +387,9 @@ decode_packet(raop_buffer_t *raop_buffer, const unsigned char *packet, int packe
 		if (samples == 0) {
 			return 0;
 		}
+		if (samples > max_samples) {
+			return -1;
+		}
 		break;
 	case RAOP_COMPRESSION_AAC_LC:
 	case RAOP_COMPRESSION_AAC_ELD:
@@ -402,12 +409,29 @@ decode_packet(raop_buffer_t *raop_buffer, const unsigned char *packet, int packe
 }
 
 int
-raop_buffer_set_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame)
+raop_buffer_check_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame)
 {
 	assert(raop_buffer);
-	if (compression == raop_buffer->compression
-		&& (compression != RAOP_COMPRESSION_ALAC || samples_per_frame == raop_buffer->samples_per_frame)) {
-		return 0;
+	switch (compression) {
+	case RAOP_COMPRESSION_PCM:
+	case RAOP_COMPRESSION_ALAC:
+	case RAOP_COMPRESSION_AAC_LC:
+	case RAOP_COMPRESSION_AAC_ELD:
+		break;
+	default:
+		return -1;
+	}
+	return compression != raop_buffer->compression
+		|| (compression == RAOP_COMPRESSION_ALAC && samples_per_frame != raop_buffer->samples_per_frame);
+}
+
+int
+raop_buffer_set_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame)
+{
+	const int check = raop_buffer_check_format(raop_buffer, compression, samples_per_frame);
+
+	if (check <= 0) {
+		return check;
 	}
 	logger_log(raop_buffer->logger, LOGGER_INFO,
 		"Audio format: compression type %d, %d samples per frame", compression, samples_per_frame);
@@ -433,13 +457,6 @@ raop_buffer_init_key_iv(raop_buffer_t *raop_buffer,
     sha512_final(&ctx, eaeskey);
     memcpy(raop_buffer->aeskey, eaeskey, 16);
     memcpy(raop_buffer->aesiv, aesiv, RAOP_AESIV_LEN);
-#ifdef DUMP_AUDIO
-    if (file_keyiv != NULL) {
-        fwrite(raop_buffer->aeskey, 16, 1, file_keyiv);
-        fwrite(raop_buffer->aesiv, 16, 1, file_keyiv);
-        fclose(file_keyiv);
-    }
-#endif
 }
 
 raop_buffer_t *
@@ -495,18 +512,6 @@ raop_buffer_destroy(raop_buffer_t *raop_buffer)
 		free(raop_buffer->buffer);
 		free(raop_buffer);
 	}
-#ifdef DUMP_AUDIO
-    if (file_aac != NULL) {
-        fclose(file_aac);
-    }
-    if (file_source != NULL) {
-        fclose(file_source);
-    }
-    if (file_pcm != NULL) {
-        fclose(file_pcm);
-    }
-#endif
-
 }
 
 static short
@@ -515,57 +520,12 @@ seqnum_cmp(unsigned short s1, unsigned short s2)
 	return (s1 - s2);
 }
 
-short dithered_vol(int sample, int v) {
-    int out = sample * v;
-/*    if (v < 65536) {
-        out = (out + rand_a) - rand_b;
-    }*/
-    return (short) (out >> 16);
-}
-
-int
-stuff_buffer(short* input, short* output, int vol) {
-    int i;
-    int i2;
-    int l;
-    int stuffsamp = 480;
-    int l2 = 0;
-    int j = 0;
-    for (i = 0; i < stuffsamp; i++) {
-        i2 = j + 1;
-        l = l2 + 1;
-        output[j] = dithered_vol(input[l2], vol);
-        j = i2 + 1;
-        l2 = l + 1;
-        output[i2] = dithered_vol(input[l], vol);
-    }
-    return 480;
-}
-
-//#define DUMP_AUDIO
-
-#ifdef DUMP_AUDIO
-static FILE* file_aac = NULL;
-static FILE* file_source = NULL;
-static FILE* file_keyiv = NULL;
-static FILE* file_pcm = NULL;
-#endif
-
-
 int
 raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned short datalen, raop_callbacks_t *callbacks)
 {
     assert(raop_buffer);
     int encryptedlen;
     raop_buffer_entry_t *entry;
-#ifdef DUMP_AUDIO
-    if (file_aac == NULL) {
-        file_aac = fopen("demo-audio.aac", "wb");
-        file_source = fopen("demo-audio.source", "wb");
-        file_keyiv = fopen("demo-audio.keyiv", "wb");
-        file_pcm = fopen("demo-audio.pcm", "wb");
-    }
-#endif
 
     /* Check packet data length is valid */
     if (datalen < 12 || datalen > RAOP_PACKET_LEN) {
@@ -576,14 +536,6 @@ raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned shor
         return 0;
     }
     int payloadsize = datalen - 12;
-#ifdef DUMP_AUDIO
-    // unencrypted file
-    if (file_source != NULL) {
-        fwrite(&data[12], payloadsize, 1, file_source);
-    }
-#endif
-    //logger_log(raop_buffer->logger, LOGGER_DEBUG, "seqnum = %d payloadsize = %d", seqnum, payloadsize);
-
 
 	if (!raop_buffer->is_empty && seqnum_cmp(seqnum, raop_buffer->first_seqnum) < 0) {
 		return 0;
@@ -625,23 +577,15 @@ raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned shor
 	AES_convert_key(&aes_ctx_audio);
     AES_cbc_decrypt(&aes_ctx_audio, &data[12], packetbuf, encryptedlen);
     memcpy(packetbuf+encryptedlen, &data[12+encryptedlen], payloadsize-encryptedlen);
-#ifdef DUMP_AUDIO
-    // decrypted file
-    if (file_aac != NULL) {
-        fwrite(packetbuf, payloadsize, 1, file_aac);
-    }
-#endif
 	int ret = decode_packet(raop_buffer, packetbuf, payloadsize, entry);
 	if (ret <= 0) {
 		/* Preserve RTP sequence progression, but never expose stale or
 		 * uninitialized PCM after a decode failure or delay. */
 		entry->available = 0;
 	}
-#ifdef DUMP_AUDIO
-    if (file_pcm != NULL) {
-        fwrite(entry->audio_buffer, entry->audio_buffer_len, 1, file_pcm);
-    }
-#endif
+	if (ret < 0 && callbacks != NULL && callbacks->session_event != NULL) {
+		callbacks->session_event(callbacks->cls, RAOP_EVENT_AUDIO_DECODE_ERROR);
+	}
 
 	/* Update the raop_buffer seqnums */
 	if (raop_buffer->is_empty) {
@@ -658,7 +602,7 @@ raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned shor
 }
 
 const void *
-raop_buffer_dequeue(raop_buffer_t *raop_buffer, int *length, unsigned int* pts, int no_resend,
+raop_buffer_dequeue(raop_buffer_t *raop_buffer, int *length, unsigned int* pts,
 	uint32_t* sample_rate, uint16_t* channels, uint16_t* bits_per_sample)
 {
 	short buflen;
@@ -672,18 +616,9 @@ raop_buffer_dequeue(raop_buffer_t *raop_buffer, int *length, unsigned int* pts, 
 		return NULL;
 	}
 
-	/* Get the first buffer entry for inspection */
+	/* Lost packets are never re-requested, so the first entry is returned
+	 * whether it arrived or not. */
 	entry = &raop_buffer->entries[raop_buffer->first_seqnum % RAOP_BUFFER_LENGTH];
-	if (no_resend) {
-		/* If we do no resends, always return the first entry */
-	} else if (!entry->available) {
-		/* Check how much we have space left in the buffer */
-		if (buflen < 4) {  // Reduced from RAOP_BUFFER_LENGTH to start playback faster (~40ms vs 640ms)
-			/* Return nothing and hope resend gets on time */
-			return NULL;
-		}
-		/* Risk of buffer overrun, return empty buffer */
-	}
 
 	/* Update buffer and validate entry */
 	raop_buffer->first_seqnum += 1;
@@ -708,31 +643,6 @@ raop_buffer_dequeue(raop_buffer_t *raop_buffer, int *length, unsigned int* pts, 
 
 	entry->audio_buffer_len = 0;
 	return entry->audio_buffer;
-}
-
-void
-raop_buffer_handle_resends(raop_buffer_t *raop_buffer, raop_resend_cb_t resend_cb, void *opaque)
-{
-	raop_buffer_entry_t *entry;
-
-	assert(raop_buffer);
-	assert(resend_cb);
-
-	if (seqnum_cmp(raop_buffer->first_seqnum, raop_buffer->last_seqnum) < 0) {
-		int seqnum, count;
-
-		for (seqnum=raop_buffer->first_seqnum; seqnum_cmp(seqnum, raop_buffer->last_seqnum)<0; seqnum++) {
-			entry = &raop_buffer->entries[seqnum % RAOP_BUFFER_LENGTH];
-			if (entry->available) {
-				break;
-			}
-		}
-		if (seqnum_cmp(seqnum, raop_buffer->first_seqnum) == 0) {
-			return;
-		}
-		count = seqnum_cmp(seqnum, raop_buffer->first_seqnum);
-		resend_cb(opaque, raop_buffer->first_seqnum, count);
-	}
 }
 
 void

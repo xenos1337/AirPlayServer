@@ -3,16 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings" Width="640" Height="680" MinWidth="480" MinHeight="400"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-    <DockPanel>
-        <Border DockPanel.Dock="Bottom" Padding="24,12"
-                Background="{DynamicResource LayerFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-            <DockPanel LastChildFill="False">
-                <Button DockPanel.Dock="Left" Content="Quit AirPlay Server" Click="Quit_Click"/>
-                <Button DockPanel.Dock="Right" Content="Close" MinWidth="96" IsCancel="True"
-                        Style="{DynamicResource AccentButtonStyle}"/>
-            </DockPanel>
-        </Border>
+    <!-- The settings come first in the markup so that Tab reaches them before the buttons below. -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="24,16,24,24">
@@ -22,11 +18,11 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <TextBox x:Name="NameBox" DockPanel.Dock="Right" Width="260" VerticalAlignment="Center"
-                                 TextChanged="NameBox_TextChanged"/>
+                                 AutomationProperties.Name="Receiver name" TextChanged="NameBox_TextChanged"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Receiver name"/>
-                            <TextBlock Style="{StaticResource Description}"
-                                       Text="Shown in Screen Mirroring. Changes apply automatically when disconnected. Chinese characters are not supported."/>
+                            <TextBlock x:Name="NameDescription" Style="{StaticResource Description}"/>
+                            <TextBlock x:Name="NameHint" Style="{StaticResource Warning}" Visibility="Collapsed"/>
                         </StackPanel>
                     </DockPanel>
                 </Border>
@@ -34,6 +30,7 @@
                     <StackPanel>
                         <DockPanel>
                             <ComboBox x:Name="ResolutionCombo" DockPanel.Dock="Right" Width="260" VerticalAlignment="Center"
+                                      AutomationProperties.Name="AirPlay resolution"
                                       SelectionChanged="Resolution_SelectionChanged">
                                 <ComboBoxItem x:Name="MatchMonitorItem" Content="Match monitor"/>
                                 <ComboBoxItem Content="Custom"/>
@@ -44,12 +41,22 @@
                                            Text="Resolution macOS uses for a new mirrored display. Applied while idle; reconnect from macOS after changing it."/>
                             </StackPanel>
                         </DockPanel>
-                        <StackPanel x:Name="CustomSizePanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-                            <TextBox x:Name="WidthBox" Width="96" PreviewTextInput="Digits_PreviewTextInput"
-                                     LostKeyboardFocus="Size_LostKeyboardFocus" KeyDown="Size_KeyDown"/>
-                            <TextBlock Text="×" VerticalAlignment="Center" Margin="8,0"/>
-                            <TextBox x:Name="HeightBox" Width="96" PreviewTextInput="Digits_PreviewTextInput"
-                                     LostKeyboardFocus="Size_LostKeyboardFocus" KeyDown="Size_KeyDown"/>
+                        <StackPanel x:Name="CustomSizePanel" Margin="0,8,0,0">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBox x:Name="WidthBox" Width="96" MaxLength="4"
+                                         AutomationProperties.Name="Custom width in pixels"
+                                         PreviewTextInput="Digits_PreviewTextInput" DataObject.Pasting="Digits_Pasting"
+                                         TextChanged="Size_TextChanged" LostKeyboardFocus="Size_LostKeyboardFocus"
+                                         KeyDown="Size_KeyDown"/>
+                                <TextBlock Text="×" VerticalAlignment="Center" Margin="8,0"/>
+                                <TextBox x:Name="HeightBox" Width="96" MaxLength="4"
+                                         AutomationProperties.Name="Custom height in pixels"
+                                         PreviewTextInput="Digits_PreviewTextInput" DataObject.Pasting="Digits_Pasting"
+                                         TextChanged="Size_TextChanged" LostKeyboardFocus="Size_LostKeyboardFocus"
+                                         KeyDown="Size_KeyDown"/>
+                            </StackPanel>
+                            <TextBlock x:Name="SizeHint" Style="{StaticResource Description}" Margin="0,4,0,0"
+                                       HorizontalAlignment="Right" TextAlignment="Right"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -58,7 +65,8 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="AutoFullscreenCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
-                                  VerticalAlignment="Center" Click="Option_Click"/>
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Enter fullscreen when a device connects"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Enter fullscreen when a device connects"/>
                             <TextBlock Style="{StaticResource Description}"
@@ -69,7 +77,8 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="MinimizeOnCloseCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
-                                  VerticalAlignment="Center" Click="Option_Click"/>
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Hide to system tray when closing the window"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Hide to system tray when closing the window"/>
                             <TextBlock Style="{StaticResource Description}"
@@ -80,7 +89,8 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="HideOnDisconnectCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
-                                  VerticalAlignment="Center" Click="Option_Click"/>
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Hide to system tray after disconnecting"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Hide to system tray after disconnecting"/>
                             <TextBlock Style="{StaticResource Description}"
@@ -93,7 +103,8 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="AutoStartCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
-                                  VerticalAlignment="Center" Click="AutoStart_Click"/>
+                                  VerticalAlignment="Center" Click="AutoStart_Click"
+                                  AutomationProperties.Name="Start AirPlay Server when you sign in"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Start AirPlay Server when you sign in"/>
                             <TextBlock Style="{StaticResource Description}"
@@ -104,7 +115,8 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="CheckForUpdatesCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
-                                  VerticalAlignment="Center" Click="Option_Click"/>
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Check for updates"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Check for updates"/>
                             <TextBlock x:Name="VersionText" Style="{StaticResource Description}"/>
@@ -116,7 +128,8 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="RequirePinCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
-                                  VerticalAlignment="Center" Click="Option_Click"/>
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Require PIN"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Require PIN"/>
                             <TextBlock x:Name="PinDescription" Style="{StaticResource Description}"/>
@@ -128,15 +141,26 @@
                 <Border x:Name="HidePinCard" Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="HidePinCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
-                                  VerticalAlignment="Center" Click="Option_Click"/>
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Hide PIN from screen capture"/>
                         <StackPanel Margin="0,0,16,0">
                             <TextBlock Text="Hide PIN from screen capture"/>
                             <TextBlock Style="{StaticResource Description}"
-                                       Text="Exclude the PIN window from recordings before the PIN is shown"/>
+                                       Text="Hides the PIN window from screen capture before the PIN is shown"/>
                         </StackPanel>
                     </DockPanel>
                 </Border>
             </StackPanel>
         </ScrollViewer>
-    </DockPanel>
+
+        <Border Grid.Row="1" Padding="24,12"
+                Background="{DynamicResource LayerFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <DockPanel LastChildFill="False">
+                <Button DockPanel.Dock="Left" Content="Quit AirPlay Server" Click="Quit_Click"/>
+                <Button DockPanel.Dock="Right" Content="Close" MinWidth="96" IsCancel="True"
+                        Style="{DynamicResource AccentButtonStyle}"/>
+            </DockPanel>
+        </Border>
+    </Grid>
 </Window>
