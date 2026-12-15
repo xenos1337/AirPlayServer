@@ -21,11 +21,19 @@ This project is an updated fork of [fingergit/airplay2-win](https://github.com/f
    - `AirPlayServer-Setup-x64.exe`: the installer. It also installs the .NET 10 Desktop Runtime if needed and allows the app through Windows Firewall.
    - `AirPlayServer-Portable-x64.zip`: extract it anywhere and run `AirPlayServer.exe`. Needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64).
 
-AirPlay Server checks GitHub for a newer release once a day and offers to open its download page; turn this off in `Settings`.
-
 The app warns you at startup if Bonjour is missing. If its service is not running, the app offers to start it; Windows asks for administrator permission. If the receiver becomes unavailable later, the home screen shows a `Restart Bonjour service` button.
 
 Only one AirPlayServer runs at a time. Starting it again brings the running window to the front.
+
+### Updates
+
+Release builds check GitHub daily. The update window shows the release notes. **Update now** downloads the installer or portable ZIP for this copy, verifies its SHA-256 checksum and restarts the receiver when the session and any PIN prompt have ended. **Later** waits until the next check. **Skip this version** also skips background installation of that release.
+
+Open **Settings → Updates** to see your version and the last check. **Check for updates** offers even a skipped release. Turn off **Allow update checks** to disable all checks and background updates.
+
+**Update automatically in the background when idle** is off by default. It waits for three minutes of receiver inactivity and checks again before installing, so a reconnect delays the update. The receiver returns to its previous window or tray state and shows the new version when you open it.
+
+Portable copies need a writable folder. If Windows needs administrator approval for an installed copy, the app asks you to update. If an update fails, the app offers a retry and waits for your approval for that release. Newer releases remain eligible for automatic updates.
 
 ### Requirements
 
@@ -172,13 +180,16 @@ With Visual Studio 2022, build from a Developer Command Prompt using
 
 The Debug executable is written to `x64\Debug\AirPlayServer.exe`.
 
+Local builds use version `0.0.0` and skip update checks. After building Release for x64, run `dotnet run --project tests/UpdateTests/UpdateTests.csproj -c Release -- x64/Release` to test the updater against disposable copies without installing anything.
+
 ## Project layout
 
 ```text
 AirPlayServer/
 |-- AirPlayServer/           # WPF app (.NET 10): windows, settings, tray
 |   |-- MainWindow.xaml      # Home screen, video host, and session controls
-|   |-- SettingsWindow.xaml  # Receiver and security settings
+|   |-- SettingsWindow.xaml  # Receiver, updates and security settings
+|   |-- UpdateInstaller.cs   # Verified installer and portable update handoff
 |   `-- Native.cs            # Interop with AirPlayCore.dll
 |-- AirPlayCore/             # Native DLL: receiver, SDL2 video, and audio
 |   |-- AirPlayCore.h        # C API used by the WPF app
@@ -189,7 +200,7 @@ AirPlayServer/
 |   `-- lib/                 # RAOP, pairing, crypto, and codecs
 |-- airplay2dll/             # DLL wrapper and FFmpeg H.264 decoder
 |-- MirrorSimAdapter/        # Headless JSONL adapter
-|-- tests/                   # Codec and protocol smoke tests
+|-- tests/                   # Codec, protocol and update smoke tests
 |-- dnssd/                   # Bonjour discovery DLL
 |-- external/                # SDL2, FFmpeg, and other dependencies
 `-- AirPlay.sln

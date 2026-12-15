@@ -52,7 +52,11 @@ internal sealed class Settings
     // The volume the user last chose; see MainWindow for the one in effect.
     public int LocalVolume = 100;
     public bool CheckForUpdates = true;
+    public bool AutoUpdate;
+    public DateTimeOffset? LastUpdateCheck;
     public string IgnoredVersion = "";
+    public string FailedVersion = "";
+    public string UpdatedVersion = "";
 
     public static int ClampReceiverDimension(int value, int minimum, int maximum)
     {
@@ -102,7 +106,15 @@ internal sealed class Settings
         settings.HidePin = settings.ReadInt("Security", "HidePin", 1) != 0;
         settings.LocalVolume = Math.Clamp(settings.ReadInt("Audio", "LocalVolume", 100), 0, 100);
         settings.CheckForUpdates = settings.ReadInt("Updates", "CheckForUpdates", 1) != 0;
+        settings.AutoUpdate = settings.ReadInt("Updates", "AutoUpdate", 0) == 1;
+        if (DateTimeOffset.TryParseExact(settings.ReadString("Updates", "LastCheckUtc", ""), "O",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset lastCheck))
+        {
+            settings.LastUpdateCheck = lastCheck;
+        }
         settings.IgnoredVersion = settings.ReadString("Updates", "IgnoredVersion", "");
+        settings.FailedVersion = settings.ReadString("Updates", "FailedVersion", "");
+        settings.UpdatedVersion = settings.ReadString("Updates", "UpdatedVersion", "");
 
         // Earlier versions had a third, collapsed "launcher" state. The controls
         // panel is either shown or hidden; only an explicit hide keeps it hidden.
@@ -246,7 +258,15 @@ internal sealed class Settings
         Write("General", "ShowOverlay", Flag(ShowControls));
         Write("Audio", "LocalVolume", Number(LocalVolume));
         Write("Updates", "CheckForUpdates", Flag(CheckForUpdates));
+        Write("Updates", "AutoUpdate", Flag(AutoUpdate));
         Write("Updates", "IgnoredVersion", IgnoredVersion.Length > 0 ? IgnoredVersion : null);
+        // A scheduled check must not overwrite an unreadable settings file with defaults.
+        if (!ini.LoadFailed)
+        {
+            Write("Updates", "LastCheckUtc", LastUpdateCheck?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            Write("Updates", "FailedVersion", FailedVersion.Length > 0 ? FailedVersion : null);
+            Write("Updates", "UpdatedVersion", UpdatedVersion.Length > 0 ? UpdatedVersion : null);
+        }
     }
 
     private static bool ParseLegacyFlag(string value)

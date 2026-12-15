@@ -56,6 +56,10 @@ jobs:
         shell: pwsh
         run: msbuild AirPlay.sln /restore /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 "/p:Version=$env:APP_VERSION" /m
 
+      - name: Verify update checks, portable replacement and rollback
+        shell: pwsh
+        run: dotnet run --project tests/UpdateTests/UpdateTests.csproj -c Release -- x64/Release
+
       - name: Verify open-source codec boundary
         shell: pwsh
         run: |

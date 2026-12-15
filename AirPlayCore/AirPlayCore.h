@@ -145,4 +145,6 @@ AP_API int __cdecl ap_pin_answer(int generation, int allow);
 // The user closed the PIN prompt. Withdraws the approval, so a sender that
 // has not finished entering the PIN has to ask again.
 AP_API void __cdecl ap_pin_dismiss(int generation);
+// With beginShutdown set, success commits the receiver to stopping. Call ap_stop next.
+AP_API int __cdecl ap_update_if_idle(unsigned int idleMs, int beginShutdown);
 AP_API void __cdecl ap_stop(void);

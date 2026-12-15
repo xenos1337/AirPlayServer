@@ -239,6 +239,11 @@ AP_API void __cdecl ap_pin_dismiss(int generation)
 	}
 }
 
+AP_API int __cdecl ap_update_if_idle(unsigned int idleMs, int beginShutdown)
+{
+	return g_player != NULL && g_player->updateIfIdle(idleMs, beginShutdown != 0) ? 1 : 0;
+}
+
 AP_API void __cdecl ap_stop(void)
 {
 	if (g_player != NULL) {
