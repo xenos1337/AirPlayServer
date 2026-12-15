@@ -27,8 +27,6 @@ public partial class MainWindow : Window
     private const double PanelWidth = 320;
     private static readonly Duration PanelSlideDuration = new(TimeSpan.FromMilliseconds(200));
     private static readonly Duration FadeDuration = new(TimeSpan.FromMilliseconds(200));
-    private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromDays(1);
-    private static readonly TimeSpan UpdateRetryInterval = TimeSpan.FromHours(1);
     // How long a requested disconnect may take to be counted as the user's.
     private static readonly TimeSpan SessionEndGrace = TimeSpan.FromSeconds(5);
     // A cover and the track details that belong to it arrive within this.
@@ -46,11 +44,6 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer statsTimer;
     private readonly DispatcherTimer disconnectTimer;
     private readonly DispatcherTimer saveTimer;
-    private readonly DispatcherTimer updateTimer;
-    private UpdateInfo? pendingUpdate;
-    private UpdateWindow? updatePrompt;
-    private bool updatePromptQueued;
-    private bool updatePromptInterrupted;
     private readonly Drawing.Icon? trayIcon = LoadTrayIcon();
     private readonly Forms.ContextMenuStrip trayMenu = new();
     private readonly Forms.NotifyIcon tray;
@@ -140,8 +133,6 @@ public partial class MainWindow : Window
             SaveSettings();
         };
         tray = CreateTray();
-        // First check shortly after start; CheckForUpdates sets the pace from then on.
-        updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         updateTimer.Tick += (_, _) => CheckForUpdates();
         IsVisibleChanged += (_, _) => OnShownOrHidden();
         StateChanged += (_, _) => OnShownOrHidden();
@@ -194,7 +185,7 @@ public partial class MainWindow : Window
         UpdateCaptureExclusion();
         UpdateStatsTimer();
         CheckFirewall();
-        updateTimer.Start();
+        ScheduleUpdateCheck(TimeSpan.FromSeconds(10));
         // Re-check after the user returns, e.g. from network settings.
         Activated += (_, _) =>
         {
@@ -204,92 +195,6 @@ public partial class MainWindow : Window
             }
         };
         return true;
-    }
-
-    private async void CheckForUpdates()
-    {
-        // Once a day from here on; a check that did not get through is repeated sooner.
-        updateTimer.Interval = UpdateCheckInterval;
-        if (!settings.CheckForUpdates || !UpdateChecker.IsReleaseBuild)
-        {
-            return;
-        }
-        try
-        {
-            UpdateCheck check = await UpdateChecker.CheckAsync();
-            if (quitting)
-            {
-                return;
-            }
-            if (!check.Reached)
-            {
-                updateTimer.Interval = UpdateRetryInterval;
-            }
-            else if (check.Update != null && check.Update.Tag != settings.IgnoredVersion && updatePrompt == null)
-            {
-                pendingUpdate = check.Update;
-                QueueUpdatePrompt();
-            }
-        }
-        catch (Exception e)
-        {
-            App.LogError("update", e);
-        }
-    }
-
-    // Offers a found update once the dispatcher is idle. That is never inside
-    // the event that made it possible: showing the window, a disconnect or a
-    // dialog closing all finish first, and the conditions are checked again.
-    private void QueueUpdatePrompt()
-    {
-        if (pendingUpdate == null || updatePromptQueued || quitting)
-        {
-            return;
-        }
-        updatePromptQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
-        {
-            updatePromptQueued = false;
-            ShowPendingUpdate();
-        });
-    }
-
-    // Only over an idle home screen in plain view: not during a session or a
-    // PIN request, in fullscreen or picture in picture, or over another dialog.
-    private void ShowPendingUpdate()
-    {
-        if (pendingUpdate == null || updatePrompt != null || quitting || connected || pinWindow != null ||
-            fullscreen || pip || !IsVisible || WindowState == WindowState.Minimized || !Win32.IsWindowEnabled(hwnd))
-        {
-            return;
-        }
-        UpdateInfo update = pendingUpdate;
-        pendingUpdate = null;
-        UpdateWindow prompt = new(update) { Owner = this };
-        updatePrompt = prompt;
-        updatePromptInterrupted = false;
-        prompt.ShowDialog();
-        updatePrompt = null;
-        if (prompt.Ignored)
-        {
-            settings.IgnoredVersion = update.Tag;
-            ScheduleSave();
-        }
-        else if (updatePromptInterrupted)
-        {
-            pendingUpdate ??= update;
-        }
-    }
-
-    // A session or a PIN request takes over the window; the update is offered
-    // again once that is done.
-    private void InterruptUpdatePrompt()
-    {
-        if (updatePrompt != null)
-        {
-            updatePromptInterrupted = true;
-            updatePrompt.Close();
-        }
     }
 
     private async void CheckFirewall()
@@ -345,6 +250,7 @@ public partial class MainWindow : Window
             disconnectTimer.Stop();
             saveTimer.Stop();
             updateTimer.Stop();
+            updateWork?.Cancel();
             pinWindow?.Close();
             perfWindow?.Close();
             // Nobody can act on a failed save any more; it is only logged.
@@ -1686,10 +1592,19 @@ public partial class MainWindow : Window
             Owner = this,
             MaxHeight = MaxDialogHeight,
         };
+        settingsDialog = dialog;
+        dialog.CheckRequested += () => CheckForUpdates(manual: true);
+        dialog.UpdateOptionsChanged += UpdateOptionsChanged;
+        RefreshUpdateStatus();
         dialog.ShowDialog();
+        settingsDialog = null;
         if (dialog.QuitRequested)
         {
             Quit();
+        }
+        else
+        {
+            QueueUpdatePrompt();
         }
     }
 }

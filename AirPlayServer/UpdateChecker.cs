@@ -1,94 +1,111 @@
 using System;
-using System.Collections.Generic;
+using System.IO;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AirPlayServer;
 
-internal sealed record UpdateInfo(Version Version, string Tag, string PageUrl);
+internal sealed record UpdateInfo(Version Version, string Notes)
+{
+    public string Tag => $"v{Version}";
+    public string PageUrl => $"{UpdateChecker.Releases}/tag/{Tag}";
+}
 
-// Reached is false when GitHub could not be asked. Update is the newer
-// release, if there is one.
-internal readonly record struct UpdateCheck(bool Reached, UpdateInfo? Update);
-
-// Asks GitHub for the newest published release. Drafts and pre-releases are
-// excluded by the "latest" endpoint.
 internal static class UpdateChecker
 {
     private const string Repository = "xenos1337/AirPlayServer";
     private const string LatestReleaseUrl = "https://api.github.com/repos/" + Repository + "/releases/latest";
-    private const string ReleasePagePath = "/" + Repository + "/releases/tag/";
+    internal const string Releases = "https://github.com/" + Repository + "/releases";
+    private static readonly HttpClient Client = new() { MaxResponseContentBufferSize = 1024 * 1024 };
 
-    // Release builds are stamped with the tag's version by CI. Local builds
-    // stay at 0.0.0 and are never offered an update.
-    public static Version CurrentVersion { get; } = Trim(Assembly.GetEntryAssembly()?.GetName().Version);
+    // CI only publishes x64 packages. Local builds stay at 0.0.0.
+    public static Version CurrentVersion { get; } = new(
+        Assembly.GetExecutingAssembly().GetName().Version!.ToString(3));
 
-    public static bool IsReleaseBuild => CurrentVersion > new Version(0, 0, 0);
+    public static bool IsReleaseBuild => CurrentVersion > new Version(0, 0, 0) &&
+        RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
-    // Update checks are never worth an error message; a check that did not
-    // get through is reported so that it can be repeated sooner.
-    public static async Task<UpdateCheck> CheckAsync()
+    static UpdateChecker()
     {
-        try
-        {
-            using HttpClient client = new() { Timeout = TimeSpan.FromSeconds(15) };
-            client.DefaultRequestHeaders.UserAgent.Add(
-                new ProductInfoHeaderValue("AirPlayServer", CurrentVersion.ToString()));
-            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-
-            using JsonDocument release = JsonDocument.Parse(await client.GetStringAsync(LatestReleaseUrl));
-            string tag = release.RootElement.GetProperty("tag_name").GetString() ?? "";
-            string page = release.RootElement.GetProperty("html_url").GetString() ?? "";
-            if (!Version.TryParse(tag.TrimStart('v', 'V'), out Version? latest) ||
-                !TryGetReleasePage(page, out string pageUrl))
-            {
-                return new UpdateCheck(true, null);
-            }
-            latest = Trim(latest);
-            return new UpdateCheck(true, latest > CurrentVersion ? new UpdateInfo(latest, tag, pageUrl) : null);
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException
-            or InvalidOperationException or KeyNotFoundException)
-        {
-            return new UpdateCheck(false, null);
-        }
+        Client.DefaultRequestHeaders.UserAgent.ParseAdd($"AirPlayServer/{CurrentVersion}");
     }
 
-    // The page is opened in the browser later, so it has to be a release page
-    // of this repository on github.com and nothing else.
-    private static bool TryGetReleasePage(string page, out string pageUrl)
+    public static async Task<UpdateInfo?> CheckAsync(CancellationToken cancellation)
     {
-        pageUrl = "";
-        if (!Uri.TryCreate(page, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps ||
-            !uri.IsDefaultPort || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0 ||
-            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
-            !uri.AbsolutePath.StartsWith(ReleasePagePath, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        string tag = uri.AbsolutePath[ReleasePagePath.Length..];
-        if (tag.Length == 0)
-        {
-            return false;
-        }
-        foreach (char c in tag)
-        {
-            if (!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_' or '+'))
-            {
-                return false;
-            }
-        }
-        pageUrl = uri.AbsoluteUri;
-        return true;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        return ParseRelease(await Client.GetStringAsync(LatestReleaseUrl, timeout.Token));
     }
 
-    // Compares major.minor.patch only; assembly versions carry a fourth part.
-    private static Version Trim(Version? version)
+    // Only the vX.Y.Z tags stamped by the release workflow can name a download.
+    // Never use a URL or a file name supplied by the release body.
+    internal static UpdateInfo? ParseRelease(string json)
     {
-        return version == null ? new Version(0, 0, 0)
-            : new Version(version.Major, version.Minor, Math.Max(version.Build, 0));
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement release = document.RootElement;
+        string tag = release.GetProperty("tag_name").GetString() ?? "";
+        if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean() ||
+            tag.Length == 0 || !Version.TryParse(tag.AsSpan(1), out Version? version) || version.Build < 0 ||
+            version.Revision >= 0 || tag != $"v{version}" ||
+            release.GetProperty("html_url").GetString() != $"{Releases}/tag/{tag}")
+        {
+            throw new InvalidDataException("Unexpected release on GitHub.");
+        }
+        if (version <= CurrentVersion)
+        {
+            return null;
+        }
+        string notes = release.TryGetProperty("body", out JsonElement body) ? body.GetString()?.Trim() ?? "" : "";
+        // The workflow puts the setup instructions and license links before GitHub's changelog.
+        const string changes = "## What's Changed";
+        int heading = notes.IndexOf(changes, StringComparison.Ordinal);
+        if (heading >= 0 && (heading == 0 || notes.StartsWith("**Installer:**", StringComparison.Ordinal)))
+        {
+            notes = notes[(heading + changes.Length)..].Trim();
+            int link = notes.IndexOf("**Full Changelog**:", StringComparison.Ordinal);
+            if (link > 0)
+            {
+                notes = notes[..link].TrimEnd();
+            }
+            notes = notes.Replace(" in https://github.com/" + Repository + "/pull/", " #")
+                .ReplaceLineEndings("\n").Replace("\n* ", "\n\n• ");
+            if (notes.StartsWith("* ", StringComparison.Ordinal))
+            {
+                notes = "• " + notes[2..];
+            }
+        }
+        return new UpdateInfo(version, notes);
+    }
+
+    public static async Task<string> DownloadAsync(UpdateInfo update, string path, CancellationToken cancellation)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        string name = Path.GetFileName(path);
+        string url = $"{Releases}/download/{update.Tag}/";
+        string checksum = await Client.GetStringAsync(url + Path.ChangeExtension(name, ".sha256"), timeout.Token);
+        string hash = ParseChecksum(checksum, name);
+
+        using Stream source = await Client.GetStreamAsync(url + name, timeout.Token);
+        await using FileStream file = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            81920, FileOptions.Asynchronous);
+        await source.CopyToAsync(file, timeout.Token);
+        // The helper verifies the hash on the same open file it installs.
+        return hash;
+    }
+
+    internal static string ParseChecksum(string checksum, string name)
+    {
+        string line = checksum.TrimEnd('\r', '\n');
+        if (line.Length != 66 + name.Length || !line.EndsWith("  " + name, StringComparison.Ordinal) ||
+            line.AsSpan(0, 64).ContainsAnyExcept("0123456789abcdefABCDEF"))
+        {
+            throw new InvalidDataException("The release checksum is missing or invalid.");
+        }
+        return line[..64];
     }
 }

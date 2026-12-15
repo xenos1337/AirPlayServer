@@ -67,6 +67,20 @@ public partial class App : Application
         // way on every PC, whichever thread formats them.
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        if (e.Args is ["--apply-update", ..])
+        {
+            try
+            {
+                UpdateInstaller.RunHelper(e.Args);
+                Shutdown();
+            }
+            catch (Exception)
+            {
+                // The receiver waits for a ready signal and stays running on failure.
+                Shutdown(1);
+            }
+            return;
+        }
         InstallExceptionHandlers();
         Start(e.Args);
     }
@@ -131,12 +145,17 @@ public partial class App : Application
         {
             window.WindowState = WindowState.Minimized;
         }
+        else if (HasFlag(args, "--maximized"))
+        {
+            window.WindowState = WindowState.Maximized;
+        }
         // --tray (used by the sign-in entry) stays in the notification area
         // until a device connects.
         if (!tray)
         {
             window.Show();
         }
+        window.FinishUpdate(UpdateInstaller.Finish(args), HasFlag(args, "--update-failed"));
     }
 
     // Flags are whole arguments: "--trayicon" or a path that contains "/debug"

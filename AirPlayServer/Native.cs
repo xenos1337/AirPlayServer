@@ -170,6 +170,10 @@ internal static unsafe partial class Native
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void PinDismiss(int generation);
 
+    [LibraryImport(Core, EntryPoint = "ap_update_if_idle")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int UpdateIfIdle(uint idleMs, int beginShutdown);
+
     [LibraryImport(Core, EntryPoint = "ap_stop")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Stop();

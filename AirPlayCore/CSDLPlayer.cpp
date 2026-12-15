@@ -1059,6 +1059,21 @@ bool CSDLPlayer::isPinApprovalActive()
 	return m_pinApprovalState != PIN_APPROVAL_IDLE;
 }
 
+// The render thread (and then WPF) can still be catching up with a connection.
+// Commit shutdown under the same lock that admits both sessions and PINs.
+bool CSDLPlayer::updateIfIdle(DWORD idleMs, bool beginShutdown)
+{
+	CAutoLock oLock(m_mutexPinApproval, "updateIfIdle");
+	if (isShuttingDown() || m_pinApprovalState != PIN_APPROVAL_IDLE ||
+		m_idleSince == 0 || GetTickCount64() - m_idleSince < idleMs) {
+		return false;
+	}
+	if (beginShutdown) {
+		InterlockedExchange(&m_shuttingDown, 1);
+	}
+	return true;
+}
+
 // Render thread. A PIN nobody entered does not stay valid for good.
 void CSDLPlayer::expirePinApproval()
 {
@@ -1128,8 +1143,12 @@ void CSDLPlayer::resetSenderVolume()
 // left under m_mutexVideo when it gets to it.
 void CSDLPlayer::setConnected(bool connected, const char* deviceName)
 {
-	if (isShuttingDown()) {
-		return;
+	{
+		CAutoLock oLock(m_mutexPinApproval, "sessionIdle");
+		if (isShuttingDown()) {
+			return;
+		}
+		m_idleSince = connected ? 0 : GetTickCount64();
 	}
 	if (connected) {
 		// The sender is in; a prompt that is still up has served its purpose.

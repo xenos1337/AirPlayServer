@@ -112,14 +112,39 @@
                         </StackPanel>
                     </DockPanel>
                 </Border>
+                <TextBlock Text="Updates" Style="{StaticResource SectionHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <Button x:Name="CheckNowButton" Content="Check for updates" DockPanel.Dock="Right"
+                                VerticalAlignment="Center" Click="CheckNow_Click"/>
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock x:Name="VersionText" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="LastCheckText" Style="{StaticResource Description}"/>
+                            <TextBlock x:Name="UpdateStatusText" Style="{StaticResource Description}"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <CheckBox x:Name="CheckForUpdatesCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
                                   VerticalAlignment="Center" Click="Option_Click"
-                                  AutomationProperties.Name="Check for updates"/>
+                                  AutomationProperties.Name="Allow update checks"/>
                         <StackPanel Margin="0,0,16,0">
-                            <TextBlock Text="Check for updates"/>
-                            <TextBlock x:Name="VersionText" Style="{StaticResource Description}"/>
+                            <TextBlock Text="Allow update checks"/>
+                            <TextBlock Style="{StaticResource Description}" Text="Check GitHub once a day or when you ask."/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <CheckBox x:Name="AutoUpdateCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Update automatically in the background when idle"/>
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Text="Update automatically in the background when idle" TextWrapping="Wrap"/>
+                            <TextBlock Style="{StaticResource Description}"
+                                       Text="Waits three minutes after a session. Asks first if Windows needs approval."/>
                         </StackPanel>
                     </DockPanel>
                 </Border>

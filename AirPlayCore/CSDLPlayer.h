@@ -34,7 +34,7 @@ enum EQualityPreset
 //   m_mutexConfig       m_config
 //   m_mutexStats        m_stats
 //   m_mutexServer       requests to the server thread
-//   m_mutexPinApproval  the PIN prompt state
+//   m_mutexPinApproval  the PIN prompt and receiver idle time
 //   m_mutexVideo        the session record published by the network threads,
 //                       the staged frame and the video counters
 //   m_mutexAudioDevice  the audio device, the stream format and the resampler
@@ -72,6 +72,7 @@ public:
 	// False if the request was no longer waiting for an answer.
 	bool answerPinApproval(LONG generation, bool allow);
 	void dismissPinApproval(LONG generation);
+	bool updateIfIdle(DWORD idleMs, bool beginShutdown);
 	// Re-registers the receiver with Bonjour once no device is connected.
 	void requestRestart();
 	// Ends the connected sender's session.
@@ -351,6 +352,7 @@ private:
 	LONG m_pinAnnouncingGeneration = 0; // Request whose pinRequest callback has not returned yet
 	bool m_pinRequestsBlocked = false;  // The receiver is stopping or restarting
 	ULONGLONG m_pinShownTick = 0;       // When the PIN on screen was allowed
+	ULONGLONG m_idleSince = GetTickCount64();  // Zero throughout a session
 
 	// Receiver restart debounce. Name, PIN-policy and display changes restart
 	// the service only after they settle, and never during an active session

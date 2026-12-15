@@ -42,15 +42,30 @@ public partial class SettingsWindow : Window
         RequirePinCheck.IsChecked = settings.RequirePin;
         HidePinCheck.IsChecked = settings.HidePin;
         CheckForUpdatesCheck.IsChecked = settings.CheckForUpdates;
-        VersionText.Text = UpdateChecker.IsReleaseBuild
-            ? $"Looks for new releases on GitHub once a day. This is version {UpdateChecker.CurrentVersion}."
-            : "Looks for new releases on GitHub once a day. Development builds are not checked.";
+        AutoUpdateCheck.IsChecked = settings.AutoUpdate;
+        VersionText.Text = $"Version {UpdateChecker.CurrentVersion}";
         suppressEvents = false;
         UpdateVisibility();
         UpdateSizeHint();
     }
 
     public bool QuitRequested { get; private set; }
+    internal event Action? CheckRequested;
+    internal event Action? UpdateOptionsChanged;
+
+    internal void ShowUpdateStatus(string status, bool busy)
+    {
+        bool enabled = settings.CheckForUpdates && UpdateChecker.IsReleaseBuild;
+        CheckNowButton.IsEnabled = enabled && !busy;
+        AutoUpdateCheck.IsEnabled = enabled;
+        LastCheckText.Text = settings.LastUpdateCheck is DateTimeOffset check
+            ? $"Last checked {check.LocalDateTime:dd MMM yyyy, HH:mm}" : "Never checked";
+        UpdateStatusText.Text = !UpdateChecker.IsReleaseBuild ? "Updates are available for x64 release builds."
+            : !enabled ? "Update checks are off." : status;
+        UpdateStatusText.Visibility = UpdateStatusText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void CheckNow_Click(object sender, RoutedEventArgs e) => CheckRequested?.Invoke();
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -201,7 +216,14 @@ public partial class SettingsWindow : Window
         settings.HideToTrayOnDisconnect = HideOnDisconnectCheck.IsChecked == true;
         settings.RequirePin = RequirePinCheck.IsChecked == true;
         settings.HidePin = HidePinCheck.IsChecked == true;
-        settings.CheckForUpdates = CheckForUpdatesCheck.IsChecked == true;
+        bool check = CheckForUpdatesCheck.IsChecked == true;
+        bool automatic = AutoUpdateCheck.IsChecked == true;
+        if (settings.CheckForUpdates != check || settings.AutoUpdate != automatic)
+        {
+            settings.CheckForUpdates = check;
+            settings.AutoUpdate = automatic;
+            UpdateOptionsChanged?.Invoke();
+        }
         UpdateVisibility();
         applySettings();
     }

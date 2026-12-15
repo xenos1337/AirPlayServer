@@ -184,6 +184,9 @@
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,16,0,0"/>
                     <TextBlock x:Name="HomeDetail" Style="{StaticResource Description}" FontSize="14"
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    <TextBlock x:Name="UpdateNotice" Visibility="Collapsed" Style="{StaticResource Description}"
+                               HorizontalAlignment="Center" TextAlignment="Center" Margin="0,12,0,0"
+                               AutomationProperties.LiveSetting="Polite"/>
                     <Border x:Name="AudioCard" Style="{StaticResource Card}" Margin="0,24,0,0" Visibility="Collapsed">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,16">
@@ -265,7 +268,7 @@
                     <Border Style="{StaticResource Card}" Margin="0,24,0,0">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" VerticalAlignment="Center" Click="Settings_Click"
-                                    AutomationProperties.Name="Settings" ToolTip="Receiver and security settings">
+                                    AutomationProperties.Name="Settings" ToolTip="Receiver, updates and security settings">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE713;" VerticalAlignment="Center"/>
                                     <TextBlock Text="Settings" Margin="8,0,0,0"/>
