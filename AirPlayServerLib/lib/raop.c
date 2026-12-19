@@ -979,6 +979,8 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 		handler = &raop_handler_set_parameter;
 	} else if (!strcmp(method, "POST") && !strcmp(url, "/feedback")) {
 		handler = &raop_handler_feedback;
+	} else if (!strcmp(method, "POST") && !strcmp(url, "/audioMode")) {
+		handler = &raop_handler_audio_mode;
 	} else if (!strcmp(method, "RECORD")) {
         handler = &raop_handler_record;
 	} else if (!strcmp(method, "FLUSH")) {
