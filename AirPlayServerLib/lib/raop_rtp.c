@@ -413,9 +413,12 @@ raop_rtp_thread_time(void *arg)
     return 0;
 }
 
-static void
+/* Hands the queued audio on as PCM. Returns how many packets it handed on. */
+static unsigned int
 raop_rtp_decode_queued(raop_rtp_t *raop_rtp)
 {
+    unsigned int delivered = 0;
+
     while (1) {
         const void *audiobuf;
         /* The dequeue API leaves format outputs untouched for a missing
@@ -446,7 +449,9 @@ raop_rtp_decode_queued(raop_rtp_t *raop_rtp)
         pcm_data.channels = channels;
         pcm_data.bits_per_sample = bits_per_sample;
         raop_rtp->callbacks.audio_process(raop_rtp->callbacks.cls, &pcm_data, raop_rtp->remoteName, raop_rtp->remoteDeviceId);
+        delivered++;
     }
+    return delivered;
 }
 
 static THREAD_RETVAL
@@ -458,6 +463,12 @@ raop_rtp_thread_udp(void *arg)
     struct sockaddr_storage saddr;
     socklen_t saddrlen;
     int lost = 0;
+    /* What reached this stream, logged when it ends: a stream that plays
+     * nothing shows whether the sender sent no audio or audio that was lost
+     * here. */
+    unsigned int data_packets = 0, short_packets = 0, other_host_packets = 0;
+    unsigned int invalid_packets = 0, control_packets = 0, resent_packets = 0;
+    unsigned int decoded_packets = 0;
     assert(raop_rtp);
 
     packet = malloc(RAOP_PACKET_LEN);
@@ -503,9 +514,13 @@ raop_rtp_thread_udp(void *arg)
             saddrlen = sizeof(saddr);
             packetlen = recvfrom(raop_rtp->csock, (char *)packet, RAOP_PACKET_LEN, 0,
                                  (struct sockaddr *)&saddr, &saddrlen);
+            if (packetlen > 0) {
+                control_packets++;
+            }
             /* A retransmitted audio packet behind a four byte header. */
             if (packetlen > 4 + 12 && netutils_same_address(&saddr, &raop_rtp->remote_saddr)
                 && (packet[1] & ~0x80) == 0x56) {
+                resent_packets++;
                 if (raop_buffer_queue(raop_rtp->buffer, packet+4, (unsigned short)(packetlen-4), &raop_rtp->callbacks) < 0) {
                     logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp dropped invalid resent packet, packetlen = %d", packetlen);
                 }
@@ -519,16 +534,29 @@ raop_rtp_thread_udp(void *arg)
             /* A 12-byte packet contains only the RTP header. Senders use it
              * as a no-data marker while changing routes. Packets from any
              * other host than the session's sender are not audio. */
-            if (packetlen > 12 && netutils_same_address(&saddr, &raop_rtp->remote_saddr)) {
+            if (packetlen > 0 && !netutils_same_address(&saddr, &raop_rtp->remote_saddr)) {
+                other_host_packets++;
+            } else if (packetlen > 12) {
+                if (data_packets++ == 0) {
+                    logger_log(raop_rtp->logger, LOGGER_INFO, "First audio packet of the stream: %d bytes", packetlen);
+                }
                 if (raop_buffer_queue(raop_rtp->buffer, packet, (unsigned short)packetlen, &raop_rtp->callbacks) < 0) {
                     logger_log(raop_rtp->logger, LOGGER_DEBUG, "raop_rtp_thread_udp dropped invalid audio packet, packetlen = %d", packetlen);
+                    invalid_packets++;
                     continue;
                 }
-                raop_rtp_decode_queued(raop_rtp);
+                decoded_packets += raop_rtp_decode_queued(raop_rtp);
+            } else if (packetlen >= 0) {
+                short_packets++;
             }
         }
     }
     free(packet);
+    logger_log(raop_rtp->logger, LOGGER_INFO,
+        "Audio stream ended: %u data packets (%u invalid, %u decoded), %u of 12 bytes or less, "
+        "%u from other hosts, %u control packets (%u resent)",
+        data_packets, invalid_packets, decoded_packets, short_packets,
+        other_host_packets, control_packets, resent_packets);
     logger_log(raop_rtp->logger, LOGGER_INFO, "Exiting UDP raop_rtp_thread_udp thread");
     if (lost && raop_rtp->lost_callback) {
         raop_rtp->lost_callback(raop_rtp->lost_opaque);

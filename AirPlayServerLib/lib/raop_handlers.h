@@ -151,6 +151,67 @@ raop_plist_dup_string(plist_t dict, const char *key)
 	return value;
 }
 
+/* Logs the keys of a dictionary from a sender on one line. Data values, which
+ * hold keys, are logged by their size only. */
+static void
+raop_log_plist_dict(logger_t *logger, const char *prefix, plist_t dict)
+{
+	char line[1024];
+	size_t used;
+	plist_dict_iter iter = NULL;
+
+	used = (size_t)snprintf(line, sizeof(line), "%s", prefix);
+	if (!PLIST_IS_DICT(dict)) {
+		logger_log(logger, LOGGER_INFO, "%s (no dictionary)", prefix);
+		return;
+	}
+	plist_dict_new_iter(dict, &iter);
+	while (iter != NULL && used < sizeof(line) - 1) {
+		char *key = NULL;
+		plist_t value = NULL;
+		char text[128];
+
+		plist_dict_next_item(dict, iter, &key, &value);
+		if (key == NULL) {
+			break;
+		}
+		if (PLIST_IS_UINT(value)) {
+			uint64_t number = 0;
+			plist_get_uint_val(value, &number);
+			snprintf(text, sizeof(text), "%llu", (unsigned long long)number);
+		} else if (PLIST_IS_BOOLEAN(value)) {
+			uint8_t flag = 0;
+			plist_get_bool_val(value, &flag);
+			snprintf(text, sizeof(text), "%s", flag ? "true" : "false");
+		} else if (PLIST_IS_REAL(value)) {
+			double number = 0.0;
+			plist_get_real_val(value, &number);
+			snprintf(text, sizeof(text), "%g", number);
+		} else if (PLIST_IS_STRING(value)) {
+			char *string = NULL;
+			plist_get_string_val(value, &string);
+			snprintf(text, sizeof(text), "\"%s\"", string != NULL ? string : "");
+			free(string);
+		} else if (PLIST_IS_DATA(value)) {
+			char *data = NULL;
+			uint64_t length = 0;
+			plist_get_data_val(value, &data, &length);
+			free(data);
+			snprintf(text, sizeof(text), "<%llu bytes>", (unsigned long long)length);
+		} else if (PLIST_IS_ARRAY(value)) {
+			snprintf(text, sizeof(text), "<array of %u>", plist_array_get_size(value));
+		} else if (PLIST_IS_DICT(value)) {
+			snprintf(text, sizeof(text), "<dictionary>");
+		} else {
+			snprintf(text, sizeof(text), "<other>");
+		}
+		used += (size_t)snprintf(line + used, sizeof(line) - used, " %s=%s", key, text);
+		free(key);
+	}
+	free(iter);
+	logger_log(logger, LOGGER_INFO, "%s", line);
+}
+
 /* The request body as a property list dictionary, or NULL if it is not one. */
 static plist_t
 raop_request_plist(http_request_t *request)
@@ -502,6 +563,7 @@ raop_setup_audio(raop_conn_t *conn, http_request_t *request, http_response_t **r
 	plist_t r_node, s_node, s_sub_node;
 
 	logger_log(raop->logger, LOGGER_DEBUG, "SETUP 3 (audio)");
+	raop_log_plist_dict(raop->logger, "Audio stream SETUP:", stream_node);
 	if (conn->raop_rtp == NULL) {
 		logger_log(raop->logger, LOGGER_ERR, "RAOP not initialized at SETUP, playing will fail![Setup3: raop_rtp is NULL]");
 		http_response_set_disconnect(*response, 1);
@@ -692,6 +754,19 @@ raop_handler_feedback(raop_conn_t *conn,
                            char **response_data, int *response_datalen)
 {
     logger_log(conn->raop->logger, LOGGER_DEBUG, "raop_handler_feedback");
+}
+
+/* The sender's audio session changed its mode, for example to "moviePlayback".
+ * The audio stream that follows is set up anew, so the mode is only logged. */
+static void
+raop_handler_audio_mode(raop_conn_t *conn,
+                        http_request_t *request, http_response_t **response,
+                        char **response_data, int *response_datalen)
+{
+	plist_t root_node = raop_request_plist(request);
+
+	raop_log_plist_dict(conn->raop->logger, "Audio mode:", root_node);
+	plist_free(root_node);
 }
 
 static void
