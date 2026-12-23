@@ -126,7 +126,7 @@ public partial class MainWindow
         {
             return;
         }
-        bool home = !connected && !fullscreen && !pip && IsVisible && WindowState != WindowState.Minimized &&
+        bool home = !connected && !streaming && !fullscreen && !pip && IsVisible && WindowState != WindowState.Minimized &&
             Win32.IsWindowEnabled(hwnd);
         if (home && settings.UpdatedVersion != "")
         {
@@ -266,7 +266,7 @@ public partial class MainWindow
     private async Task WaitForIdle(uint grace, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        while (connected || pinWindow != null || settingsDialog != null || !Win32.IsWindowEnabled(hwnd) ||
+        while (connected || streaming || pinWindow != null || settingsDialog != null || !Win32.IsWindowEnabled(hwnd) ||
             Native.UpdateIfIdle(grace, beginShutdown: 0) == 0)
         {
             await Task.Delay(TimeSpan.FromSeconds(2), cancellation);

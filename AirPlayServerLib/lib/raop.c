@@ -95,6 +95,7 @@ struct raop_s {
 
 	unsigned int display_width;
 	unsigned int display_height;
+	int video_supported;
 	char name[256];
 	char deviceid[3 * MAX_HWADDR_LEN];
 
@@ -1256,6 +1257,13 @@ raop_set_identity(raop_t *raop, const char *name, const char *hwaddr, int hwaddr
 	if (hwaddr != NULL && utils_hwaddr_airplay(raop->deviceid, sizeof(raop->deviceid), hwaddr, hwaddrlen) < 0) {
 		raop->deviceid[0] = '\0';
 	}
+}
+
+void
+raop_set_video_supported(raop_t *raop, int supported)
+{
+	assert(raop);
+	raop->video_supported = supported;
 }
 
 void raop_log(raop_t* raop, int level, const char* fmt, ...)

@@ -36,7 +36,8 @@ static std::string getHostName()
 }
 
 int CAirServer::start(CSDLPlayer* pPlayer, const char* serverName,
-	const char* password, unsigned int displayWidth, unsigned int displayHeight)
+	const char* password, unsigned int displayWidth, unsigned int displayHeight,
+	bool videoStreaming)
 {
     stop();
     m_pCallback->setPlayer(pPlayer);
@@ -47,7 +48,7 @@ int CAirServer::start(CSDLPlayer* pPlayer, const char* serverName,
 		finalServerName = "AirPlay Receiver";
 	}
     m_pServer = fgServerStartWithDisplay(finalServerName.c_str(), 5001, 7001,
-		m_pCallback, password, displayWidth, displayHeight);
+		m_pCallback, password, displayWidth, displayHeight, videoStreaming ? 1 : 0);
 	if (m_pServer != NULL) {
 		return FG_SERVER_OK;
 	}

@@ -8,6 +8,7 @@
 #include "AirPlayCore.h"
 #include "CAirServer.h"
 #include "CCleanFeedOutput.h"
+#include "CVideoStream.h"
 
 typedef struct SAudioFrame {
 	unsigned int dataTotal;
@@ -58,6 +59,8 @@ public:
 	bool start(HWND topLevel, const ApCallbacks& callbacks, const ApConfig& config);
 	void stop();
 	HWND viewWindow() const { return m_hwnd; }
+	// Plays videos from a URL, next to and independent of the session.
+	CVideoStream& videoStream() { return m_videoStream; }
 	// False if the receiver thread could not be stopped; the object must then
 	// be leaked because that thread, and the network threads it failed to
 	// stop, may still use it.
@@ -107,6 +110,7 @@ private:
 		bool pinEnabled;
 		unsigned int displayWidth;
 		unsigned int displayHeight;
+		bool videoStreaming;
 	};
 
 	static DWORD WINAPI renderThreadProc(LPVOID parameter);
@@ -145,7 +149,7 @@ private:
 	void closePerfLog();
 	void requestRedraw();
 	void closeRemovedAudioDevice(SDL_AudioDeviceID device);
-	void requestServerStart(bool pinEnabled, unsigned int displayWidth, unsigned int displayHeight);
+	void requestServerStart(bool pinEnabled, unsigned int displayWidth, unsigned int displayHeight, bool videoStreaming);
 	void stopServerThread();
 	void setServerName(const char* serverName);
 	void getAdvertisedDisplaySize(const ApConfig& config, unsigned int& width, unsigned int& height);
@@ -341,6 +345,7 @@ private:
 
 	CAirServer m_server;                // Server thread only
 	char m_serverName[256] = {};        // Receiver name in use; empty for the host name
+	CVideoStream m_videoStream;
 	CCleanFeedOutput m_cleanFeed;       // Video-only surface for OBS/Display Capture
 	char m_sessionAirPlayPin[5] = {};   // Temporary 4-digit PIN; never persisted
 
@@ -361,11 +366,13 @@ private:
 	bool m_pendingPinEnabled = false;
 	unsigned int m_pendingDisplayWidth = 0;
 	unsigned int m_pendingDisplayHeight = 0;
+	bool m_pendingVideoStreaming = false;
 	ULONGLONG m_receiverSettingsChangeTick = 0;
 	bool m_receiverSettingsPendingRestart = false;
 	bool m_activePinEnabled = false;
 	unsigned int m_activeDisplayWidth = 0;
 	unsigned int m_activeDisplayHeight = 0;
+	bool m_activeVideoStreaming = false;
 	volatile LONG m_restartRequested = 0;
 	ULONGLONG m_housekeepingTick = 0;   // Last pass that checked the receiver settings
 	unsigned int m_monitorWidth = 0;    // Monitor size, refreshed about once a second

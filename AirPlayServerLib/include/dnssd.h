@@ -25,10 +25,11 @@ typedef struct dnssd_s dnssd_t;
 
 DNSSD_API dnssd_t *dnssd_init(int *error);
 
-/* Both return 0 on success and a negative value on failure. */
-DNSSD_API int dnssd_register_raop(dnssd_t *dnssd, const char *name, unsigned short port, const char *hwaddr, int hwaddrlen, int password);
+/* Both return 0 on success and a negative value on failure. video advertises
+ * that senders may hand over the URL of a video to play. */
+DNSSD_API int dnssd_register_raop(dnssd_t *dnssd, const char *name, unsigned short port, const char *hwaddr, int hwaddrlen, int password, int video);
 DNSSD_API int dnssd_register_airplay(dnssd_t *dnssd, const char *name, unsigned short port,
-	const char *hwaddr, int hwaddrlen, int password);
+	const char *hwaddr, int hwaddrlen, int password, int video);
 
 /* Returns 1 while every registration made through this object is held by the
  * Bonjour service, and 0 once the service reported an error for one of them

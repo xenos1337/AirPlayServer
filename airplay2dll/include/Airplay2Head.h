@@ -64,16 +64,29 @@ public:
 	// One of FG_EVENT_*. Carries no sender-supplied text, unlike log().
 	virtual void receiverEvent(int event) {}
 
+	// Playing videos from a URL, only used with fgServerStartWithDisplay's
+	// videoStreaming. It does not depend on a session, and connected() is not
+	// called for it. videoPlay replaces a running video; url is http or https.
+	// Returns false if no video can be played.
+	virtual bool videoPlay(const char* url, double startSeconds) { return false; }
+	virtual void videoStop() {}
+	virtual void videoSetRate(double rate) {}
+	virtual void videoSeek(double seconds) {}
+	virtual void videoSetVolume(double volume) {}  // 0 (mute) to 1
+	virtual void videoGetPlayback(SFgVideoPlayback* playback) {}
+
 protected:
 	~IAirServerCallback() {}
 };
 
 // Both start functions return NULL on failure; fgServerLastStartError() then
-// tells why. serverName is UTF-8.
+// tells why. serverName is UTF-8. videoStreaming lets senders hand over the
+// URL of a video to play; it has no effect together with a password, which
+// only protects mirroring and audio.
 AIRPLAYSERVER_API void* fgServerStartWithDisplay(const char* serverName,
 	unsigned int raopPort, unsigned int airplayPort,
 	IAirServerCallback* callback, const char* password,
-	unsigned int displayWidth, unsigned int displayHeight);
+	unsigned int displayWidth, unsigned int displayHeight, int videoStreaming);
 AIRPLAYSERVER_API void* fgServerStartHeadless(const char* serverName,
 	unsigned int raopPort, unsigned int airplayPort,
 	IAirServerCallback* callback);

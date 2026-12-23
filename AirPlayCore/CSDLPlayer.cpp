@@ -299,6 +299,9 @@ bool CSDLPlayer::start(HWND topLevel, const ApCallbacks& callbacks, const ApConf
 
 	m_topLevel = topLevel;
 	m_callbacks = callbacks;
+	if (!m_videoStream.start(topLevel, callbacks)) {
+		return false;
+	}
 	setConfig(config);
 
 	m_serverThread = CreateThread(NULL, 0, serverThreadProc, this, 0, NULL);
@@ -333,6 +336,7 @@ void CSDLPlayer::stop()
 		m_renderThread = NULL;
 	}
 	stopServerThread();
+	m_videoStream.shutdown();
 }
 
 DWORD WINAPI CSDLPlayer::serverThreadProc(LPVOID parameter)
@@ -432,7 +436,7 @@ void CSDLPlayer::startServer(const SServerRequest& request)
 		}
 		error = m_server.start(this, request.name[0] != '\0' ? request.name : NULL,
 			request.pinEnabled ? m_sessionAirPlayPin : NULL,
-			request.displayWidth, request.displayHeight);
+			request.displayWidth, request.displayHeight, request.videoStreaming);
 		if (error != FG_SERVER_OK) {
 			DebugLogger::Write("startup", "the receiver did not start (error %d)", error);
 		}
@@ -491,7 +495,8 @@ void CSDLPlayer::setServerStatus(int state, int error)
 	InterlockedExchange(&m_serverStatus, (LONG)(state | (error << 8)));
 }
 
-void CSDLPlayer::requestServerStart(bool pinEnabled, unsigned int displayWidth, unsigned int displayHeight)
+void CSDLPlayer::requestServerStart(bool pinEnabled, unsigned int displayWidth, unsigned int displayHeight,
+	bool videoStreaming)
 {
 	{
 		CAutoLock oLock(m_mutexServer, "requestServerStart");
@@ -499,6 +504,7 @@ void CSDLPlayer::requestServerStart(bool pinEnabled, unsigned int displayWidth, 
 		m_serverRequest.pinEnabled = pinEnabled;
 		m_serverRequest.displayWidth = displayWidth;
 		m_serverRequest.displayHeight = displayHeight;
+		m_serverRequest.videoStreaming = videoStreaming;
 		m_serverStartRequested = true;
 		m_remoteCommands = std::queue<std::string>();
 		setServerStatus(AP_SERVER_STARTING, AP_SERVER_ERROR_NONE);
@@ -506,6 +512,7 @@ void CSDLPlayer::requestServerStart(bool pinEnabled, unsigned int displayWidth, 
 	m_activePinEnabled = pinEnabled;
 	m_activeDisplayWidth = displayWidth;
 	m_activeDisplayHeight = displayHeight;
+	m_activeVideoStreaming = videoStreaming;
 	m_serverStartRequestTick = GetTickCount64();
 	SetEvent(m_serverWake);
 }
@@ -749,11 +756,13 @@ bool CSDLPlayer::initRenderer()
 	setServerName(config.deviceName);
 	strncpy_s(m_pendingServerName, sizeof(m_pendingServerName), m_serverName, _TRUNCATE);
 	m_activePinEnabled = m_pendingPinEnabled = config.pinEnabled != 0;
+	m_activeVideoStreaming = m_pendingVideoStreaming = config.videoStreaming != 0;
 	getAdvertisedDisplaySize(config, m_activeDisplayWidth, m_activeDisplayHeight);
 	m_pendingDisplayWidth = m_activeDisplayWidth;
 	m_pendingDisplayHeight = m_activeDisplayHeight;
 
-	requestServerStart(m_activePinEnabled, m_activeDisplayWidth, m_activeDisplayHeight);
+	requestServerStart(m_activePinEnabled, m_activeDisplayWidth, m_activeDisplayHeight,
+		m_activeVideoStreaming);
 	// The UI reads the statistics as soon as start() returns.
 	updateStatsSnapshot();
 	return true;
@@ -822,6 +831,7 @@ void CSDLPlayer::setConfig(const ApConfig& config)
 		m_config = config;
 		m_config.deviceName[sizeof(m_config.deviceName) - 1] = '\0';
 	}
+	m_videoStream.setLocalVolume(config.localVolume);
 	requestRedraw();
 	SetEvent(m_renderWake);
 }
@@ -1064,7 +1074,7 @@ bool CSDLPlayer::isPinApprovalActive()
 bool CSDLPlayer::updateIfIdle(DWORD idleMs, bool beginShutdown)
 {
 	CAutoLock oLock(m_mutexPinApproval, "updateIfIdle");
-	if (isShuttingDown() || m_pinApprovalState != PIN_APPROVAL_IDLE ||
+	if (isShuttingDown() || m_videoStream.isActive() || m_pinApprovalState != PIN_APPROVAL_IDLE ||
 		m_idleSince == 0 || GetTickCount64() - m_idleSince < idleMs) {
 		return false;
 	}
@@ -1389,13 +1399,17 @@ void CSDLPlayer::applyReceiverSettings()
 	const char* desiredName = CFgUtf8Utils::IsReceiverNameValid(m_frameConfig.deviceName)
 		? m_frameConfig.deviceName : m_serverName;
 	bool desiredPinEnabled = m_frameConfig.pinEnabled != 0;
+	bool desiredVideoStreaming = m_frameConfig.videoStreaming != 0;
 	unsigned int desiredDisplayWidth = 0;
 	unsigned int desiredDisplayHeight = 0;
 	getAdvertisedDisplaySize(m_frameConfig, desiredDisplayWidth, desiredDisplayHeight);
 	bool settingsDiffer = strcmp(desiredName, m_serverName) != 0 ||
 		desiredPinEnabled != m_activePinEnabled ||
 		desiredDisplayWidth != m_activeDisplayWidth ||
-		desiredDisplayHeight != m_activeDisplayHeight;
+		desiredDisplayHeight != m_activeDisplayHeight ||
+		desiredVideoStreaming != m_activeVideoStreaming;
+	// A restart ends whatever is playing.
+	const bool inUse = m_bConnected || m_videoStream.isActive();
 	ULONGLONG tick = GetTickCount64();
 
 	if (!settingsDiffer) {
@@ -1404,39 +1418,44 @@ void CSDLPlayer::applyReceiverSettings()
 		strcmp(desiredName, m_pendingServerName) != 0 ||
 		desiredPinEnabled != m_pendingPinEnabled ||
 		desiredDisplayWidth != m_pendingDisplayWidth ||
-		desiredDisplayHeight != m_pendingDisplayHeight) {
+		desiredDisplayHeight != m_pendingDisplayHeight ||
+		desiredVideoStreaming != m_pendingVideoStreaming) {
 		strncpy_s(m_pendingServerName, sizeof(m_pendingServerName), desiredName, _TRUNCATE);
 		m_pendingPinEnabled = desiredPinEnabled;
 		m_pendingDisplayWidth = desiredDisplayWidth;
 		m_pendingDisplayHeight = desiredDisplayHeight;
+		m_pendingVideoStreaming = desiredVideoStreaming;
 		m_receiverSettingsChangeTick = tick;
 		m_receiverSettingsPendingRestart = true;
 	}
 
 	// A restart would take the PIN prompt away from a sender that is about to
 	// connect, so it waits until the prompt is gone.
-	if (m_receiverSettingsPendingRestart && !m_bConnected &&
+	if (m_receiverSettingsPendingRestart && !inUse &&
 		tick - m_receiverSettingsChangeTick >= RECEIVER_SETTINGS_DEBOUNCE_MS &&
 		!isPinApprovalActive()) {
 		setServerName(m_pendingServerName);
-		requestServerStart(m_pendingPinEnabled, m_pendingDisplayWidth, m_pendingDisplayHeight);
+		requestServerStart(m_pendingPinEnabled, m_pendingDisplayWidth, m_pendingDisplayHeight,
+			m_pendingVideoStreaming);
 		m_receiverSettingsPendingRestart = false;
 		InterlockedExchange(&m_restartRequested, 0);
 	}
 
 	// An explicit restart (after Bonjour restarts) re-registers the receiver
 	// with its current settings.
-	if (!m_bConnected && InterlockedExchange(&m_restartRequested, 0) == 1) {
-		requestServerStart(m_activePinEnabled, m_activeDisplayWidth, m_activeDisplayHeight);
+	if (!inUse && InterlockedExchange(&m_restartRequested, 0) == 1) {
+		requestServerStart(m_activePinEnabled, m_activeDisplayWidth, m_activeDisplayHeight,
+			m_activeVideoStreaming);
 	}
 
 	// A registration that failed while Bonjour was busy or restarting, or
 	// that was lost since, is retried on its own instead of leaving the
 	// receiver offline.
-	if (!m_bConnected &&
+	if (!inUse &&
 		(InterlockedCompareExchange(&m_serverStatus, 0, 0) & 0xFF) == AP_SERVER_OFFLINE &&
 		tick - m_serverStartRequestTick >= SERVER_RETRY_INTERVAL_MS) {
-		requestServerStart(m_activePinEnabled, m_activeDisplayWidth, m_activeDisplayHeight);
+		requestServerStart(m_activePinEnabled, m_activeDisplayWidth, m_activeDisplayHeight,
+			m_activeVideoStreaming);
 	}
 }
 

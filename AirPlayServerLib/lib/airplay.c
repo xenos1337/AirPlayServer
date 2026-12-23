@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
+#include <math.h>
 
 #include "airplay.h"
 #include "httpd.h"
@@ -11,6 +12,7 @@
 #include "logger.h"
 #include "compat.h"
 #include "pairing.h"
+#include "plist/plist/plist.h"
 
 /* A connection that stays silent this long only holds a slot. */
 #define IDLE_CONNECTION_TIMEOUT_MS 120000
@@ -25,12 +27,25 @@ struct airplay_s
 	/* Hardware address information */
 	unsigned char hwaddr[MAX_HWADDR_LEN];
 	int hwaddrlen;
+
+	/* Playing videos from a URL; only used on the HTTP thread once started. */
+	int video_supported;
+	airplay_video_callbacks_t video;
+	/* The sender whose video was accepted last. */
+	unsigned char video_remote[16];
+	int video_remotelen;
 };
 
 struct airplay_conn_s
 {
 	airplay_t *airplay;
 	pairing_session_t* pairing;
+
+	unsigned char remote[16];
+	int remotelen;
+	/* Belongs to a video. Senders keep such connections open without using
+	 * them, for example while the device is locked. */
+	int video;
 };
 
 typedef struct airplay_conn_s airplay_conn_t;
@@ -84,6 +99,11 @@ conn_init(void *opaque, unsigned char *local, int locallen, unsigned char *remot
 		return NULL;
 	}
 
+	if (remote != NULL && remotelen > 0 && remotelen <= (int)sizeof(conn->remote)) {
+		memcpy(conn->remote, remote, (size_t)remotelen);
+		conn->remotelen = remotelen;
+	}
+
 	if (remote != NULL && remotelen == 4) {
 		logger_log(airplay->logger, LOGGER_INFO,
 			"AirPlay control connection opened from %d.%d.%d.%d",
@@ -104,6 +124,7 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 	airplay_handler_t handler = NULL;
 	char *response_data = NULL;
 	int response_datalen = 0;
+	int upgraded = 0;
 
 	if (!method || !url || !protocol) {
 		return;
@@ -121,8 +142,13 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 		airplay_respond(request, response, 101, "Switching Protocols");
 		http_response_add_header(*response, "Upgrade", "PTTH/1.0");
 		http_response_add_header(*response, "Connection", "Upgrade");
+		upgraded = 1;
+		conn->video = conn->airplay->video_supported;
+	} else if (conn->airplay->video_supported &&
+		(handler = airplay_find_video_handler(method, url)) != NULL) {
+		conn->video = 1;
 	} else {
-		/* Playing a URL, photos and slideshows are not supported. */
+		/* Photos and slideshows are not supported. */
 		logger_log(conn->airplay->logger, LOGGER_INFO, "Unsupported AirPlay request %s %s", method, url);
 		airplay_respond(request, response, 404, "Not Found");
 	}
@@ -131,6 +157,10 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 		handler(conn, request, response, &response_data, &response_datalen);
 	}
 
+	if (conn->video && !upgraded && response_datalen <= 0) {
+		/* Without a length an HTTP/1.1 client waits for the connection to close. */
+		http_response_add_header(*response, "Content-Length", "0");
+	}
 	http_response_finish(*response, response_data, response_datalen);
 	free(response_data);
 }
@@ -138,8 +168,10 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response)
 static int
 conn_idle(void *ptr, unsigned int idle_ms)
 {
-	(void)ptr;
-	return idle_ms >= IDLE_CONNECTION_TIMEOUT_MS;
+	airplay_conn_t *conn = ptr;
+
+	/* TCP keep-alive ends a video's connection once the sender is gone. */
+	return !conn->video && idle_ms >= IDLE_CONNECTION_TIMEOUT_MS;
 }
 
 static void
@@ -218,6 +250,16 @@ airplay_set_log_callback(airplay_t *airplay, airplay_log_callback_t callback, vo
 	assert(airplay);
 
 	logger_set_callback(airplay->logger, callback, cls);
+}
+
+void
+airplay_set_video_callbacks(airplay_t *airplay, const airplay_video_callbacks_t *callbacks)
+{
+	assert(airplay);
+	assert(callbacks);
+
+	airplay->video = *callbacks;
+	airplay->video_supported = 1;
 }
 
 int

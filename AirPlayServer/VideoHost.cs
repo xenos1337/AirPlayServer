@@ -3,8 +3,8 @@ using System.Windows.Interop;
 
 namespace AirPlayServer;
 
-// Hosts the video child window that AirPlayCore creates and renders into on
-// its own thread. AirPlayCore also destroys it, in Native.Stop().
+// Hosts a child window that AirPlayCore creates and draws video into.
+// AirPlayCore also destroys it, in Native.Stop().
 internal sealed class VideoHost : HwndHost
 {
     private readonly nint view;

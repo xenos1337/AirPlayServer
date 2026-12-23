@@ -36,6 +36,7 @@ public partial class SettingsWindow : Window
         WidthBox.Text = $"{settings.CustomWidth}";
         HeightBox.Text = $"{settings.CustomHeight}";
         AutoFullscreenCheck.IsChecked = settings.AutoFullscreenOnConnect;
+        VideoStreamingCheck.IsChecked = settings.VideoStreaming;
         MinimizeOnCloseCheck.IsChecked = settings.MinimizeOnClose;
         HideOnDisconnectCheck.IsChecked = settings.HideToTrayOnDisconnect;
         AutoStartCheck.IsChecked = Settings.QueryAutoStart();
@@ -85,6 +86,8 @@ public partial class SettingsWindow : Window
         PinDescription.Text = settings.RequirePin
             ? "New connections need your approval. After you allow one, this app shows a 4-digit PIN."
             : "Off - devices on your network can connect.";
+        VideoStreamingPinWarning.Visibility = settings.VideoStreaming && settings.RequirePin
+            ? Visibility.Visible : Visibility.Collapsed;
         PinWarning.Visibility = settings.RequirePin ? Visibility.Visible : Visibility.Collapsed;
         HidePinCard.Visibility = settings.RequirePin ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -212,6 +215,7 @@ public partial class SettingsWindow : Window
     private void Option_Click(object sender, RoutedEventArgs e)
     {
         settings.AutoFullscreenOnConnect = AutoFullscreenCheck.IsChecked == true;
+        settings.VideoStreaming = VideoStreamingCheck.IsChecked == true;
         settings.MinimizeOnClose = MinimizeOnCloseCheck.IsChecked == true;
         settings.HideToTrayOnDisconnect = HideOnDisconnectCheck.IsChecked == true;
         settings.RequirePin = RequirePinCheck.IsChecked == true;

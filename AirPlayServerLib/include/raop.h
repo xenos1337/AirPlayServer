@@ -110,6 +110,8 @@ RAOP_API void raop_set_display_size(raop_t *raop, unsigned int width, unsigned i
 /* The name and hardware address advertised through Bonjour. /info must report
  * the same identity, or senders treat the receiver as another device. */
 RAOP_API void raop_set_identity(raop_t *raop, const char *name, const char *hwaddr, int hwaddrlen);
+/* Reports in /info that the _airplay._tcp service plays videos from a URL. */
+RAOP_API void raop_set_video_supported(raop_t *raop, int supported);
 RAOP_API void raop_log(raop_t* raop, int level, const char* fmt, ...);
 /* The control port senders are told to use for events; call before raop_start
  * when the port is fixed, or right after it with the port it returned. */

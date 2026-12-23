@@ -66,7 +66,7 @@ Pushing a `vX.Y.Z` tag makes CI build with `/p:Version=X.Y.Z`, package `AirPlayS
 
 ### UI ↔ native boundary (`AirPlayCore/AirPlayCore.h`, mirrored by `AirPlayServer/Native.cs`)
 
-- `ApConfig` (receiver name, PIN on/off, resolution, quality, screen cast, volume) is pushed with `ap_set_config` whenever a setting changes.
+- `ApConfig` (receiver name, PIN on/off, resolution, quality, screen cast, volume, video streaming) is pushed with `ap_set_config` whenever a setting changes.
 - `ApStats` is polled by the UI (`ap_get_stats`, 250 ms for the panel, 1 s for diagnostics). Packed to 4 bytes on both sides.
 - `ApCallbacks` fire on native threads: connection changed, video size changed, PIN request/closed, key up and double-click from the video window. `NativeCallbacks` only queues them onto the WPF dispatcher; never block in them.
 - Keep the C struct and the C# struct field-for-field identical.
@@ -98,6 +98,17 @@ Network → raop.c/airplay.c → FgAirplayChannel (FFmpeg H.264→YUV420P)
 - `m_mutexStats`: `ApStats` snapshot written once per frame
 - `m_mutexPinApproval` + `m_eventPinApproval`: PIN states IDLE/WAITING/SHOWING_CODE with a generation counter
 - Interlocked flags: `m_yuvReady`/`m_yuvReadIdx`/`m_yuvWriteIdx`, `m_rotationAngle` (UI writes, render applies), `m_zoomResetPending`, `m_capturePrivacyActive`, `m_shuttingDown`, `m_quitRequested`
+
+### Video streaming (experimental, off by default)
+
+Senders can hand over a video URL instead of mirroring (`POST /play` on port 7001, handlers in `airplay_handlers.h`). `airplay.c` → `airplay_video_callbacks_t` → `IAirServerCallback::video*` → `CVideoStream` (AirPlayCore), which plays it with Media Foundation's `IMFMediaEngine` in its own child window (`ap_get_stream_view`).
+
+- Independent of the RAOP session: `connected` stays false. The UI is told through `videoStreamChanged` and tracks `streaming`.
+- The feature bits (`GLOBAL_FEATURES_VIDEO`) are only advertised while the setting is on. `GLOBAL_FEATURES_1` itself must stay mirroring/audio-only; CI checks it. The headless adapter never enables it.
+- Not available with a PIN, which only the RAOP service asks for.
+- Only `http`/`https` URLs. App-specific schemes (YouTube's `mlhls://`) and DRM are not supported.
+- The engine only lives on `CVideoStream`'s thread; every other method records the wanted state and wakes it.
+- `mfplat.dll` is delay-loaded because Windows N lacks it.
 
 ### Capture exclusion
 

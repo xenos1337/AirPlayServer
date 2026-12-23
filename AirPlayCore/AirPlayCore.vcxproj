@@ -178,6 +178,12 @@ xcopy /y "$(SolutionDir)external\ffmpeg\lib\$(PlatformTarget)\*.dll" $(OutDir)
 xcopy /y "$(SolutionDir)external\plist\lib\$(PlatformTarget)\*.dll" $(OutDir)</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
+  <!-- Windows N editions come without Media Foundation; only CVideoStream needs it. -->
+  <ItemDefinitionGroup>
+    <Link>
+      <DelayLoadDLLs>mfplat.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="AirPlayCore.cpp" />
     <ClCompile Include="CAirServer.cpp" />
@@ -186,6 +192,7 @@ xcopy /y "$(SolutionDir)external\plist\lib\$(PlatformTarget)\*.dll" $(OutDir)</C
     <ClCompile Include="CCleanFeedOutput.cpp" />
     <ClCompile Include="CSDLPlayer.cpp" />
     <ClCompile Include="DebugLogger.cpp" />
+    <ClCompile Include="CVideoStream.cpp" />
     <ClCompile Include="FgUtf8Utils.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -196,6 +203,7 @@ xcopy /y "$(SolutionDir)external\plist\lib\$(PlatformTarget)\*.dll" $(OutDir)</C
     <ClInclude Include="CCleanFeedOutput.h" />
     <ClInclude Include="CSDLPlayer.h" />
     <ClInclude Include="DebugLogger.h" />
+    <ClInclude Include="CVideoStream.h" />
     <ClInclude Include="FgUtf8Utils.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

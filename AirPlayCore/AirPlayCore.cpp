@@ -168,6 +168,11 @@ AP_API HWND __cdecl ap_get_view(void)
 	return g_player != NULL ? g_player->viewWindow() : NULL;
 }
 
+AP_API HWND __cdecl ap_get_stream_view(void)
+{
+	return g_player != NULL ? g_player->videoStream().viewWindow() : NULL;
+}
+
 AP_API void __cdecl ap_set_config(const ApConfig* config)
 {
 	if (g_player != NULL && config != NULL) {
@@ -197,6 +202,7 @@ AP_API void __cdecl ap_restart_receiver(void)
 AP_API void __cdecl ap_disconnect(void)
 {
 	if (g_player != NULL) {
+		g_player->videoStream().close();
 		g_player->requestDisconnect();
 	}
 }
