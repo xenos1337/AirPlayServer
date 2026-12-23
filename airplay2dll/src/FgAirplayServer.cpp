@@ -186,7 +186,7 @@ FgAirplayServer::~FgAirplayServer()
 int FgAirplayServer::start(const char* serverName,
 	unsigned int raopPort, unsigned int airplayPort,
 	IAirServerCallback* callback, const char* password,
-	unsigned int displayWidth, unsigned int displayHeight, bool compressedOnly)
+	unsigned int displayWidth, unsigned int displayHeight, bool videoStreaming, bool compressedOnly)
 {
 	if (serverName == NULL || serverName[0] == '\0' || strlen(serverName) > AIRPLAY_NAME_MAX_BYTES) {
 		return FG_SERVER_ERROR_INVALID_NAME;
@@ -198,6 +198,8 @@ int FgAirplayServer::start(const char* serverName,
 	m_pCallback = callback;
 	const char* authPassword = (password != NULL && password[0] != '\0') ? password : NULL;
 	m_compressedOnly = compressedOnly;
+	// The PIN is only asked for by the RAOP service. A video would get past it.
+	const int playsVideo = videoStreaming && authPassword == NULL ? 1 : 0;
 
 	unsigned short raop_port = (unsigned short)raopPort;
 	unsigned short airplay_port = (unsigned short)airplayPort;
@@ -232,6 +234,17 @@ int FgAirplayServer::start(const char* serverName,
 		}
 		airplay_set_log_level(m_pAirplay, RAOP_LOG_DEBUG);
 		airplay_set_log_callback(m_pAirplay, &log_callback, this);
+		if (playsVideo) {
+			airplay_video_callbacks_t video = {};
+			video.cls = this;
+			video.play = video_play;
+			video.stop = video_stop;
+			video.set_rate = video_set_rate;
+			video.seek = video_seek;
+			video.set_volume = video_set_volume;
+			video.get_info = video_get_info;
+			airplay_set_video_callbacks(m_pAirplay, &video);
+		}
 		int ret = airplay_start(m_pAirplay, &airplay_port, hwaddr, sizeof(hwaddr));
 		if (ret != 1) {
 			error = ret == AIRPLAY_ERROR_PORT_IN_USE ? FG_SERVER_ERROR_PORT_IN_USE : FG_SERVER_ERROR_OTHER;
@@ -251,6 +264,7 @@ int FgAirplayServer::start(const char* serverName,
 		raop_set_password(m_pRaop, authPassword);
 		raop_set_display_size(m_pRaop, displayWidth, displayHeight);
 		raop_set_identity(m_pRaop, serverName, hwaddr, sizeof(hwaddr));
+		raop_set_video_supported(m_pRaop, playsVideo);
 		// Senders are told this port in the reply to their mirror SETUP, which
 		// can arrive as soon as the service listens.
 		raop_set_port(m_pRaop, raop_port);
@@ -266,8 +280,8 @@ int FgAirplayServer::start(const char* serverName,
 			int dnssdError = 0;
 			m_pDnsSd = dnssd_init(&dnssdError);
 			if (m_pDnsSd == NULL ||
-				dnssd_register_raop(m_pDnsSd, serverName, raop_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0) < 0 ||
-				dnssd_register_airplay(m_pDnsSd, serverName, airplay_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0) < 0) {
+				dnssd_register_raop(m_pDnsSd, serverName, raop_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0, playsVideo) < 0 ||
+				dnssd_register_airplay(m_pDnsSd, serverName, airplay_port, hwaddr, sizeof(hwaddr), authPassword != NULL ? 1 : 0, playsVideo) < 0) {
 				error = FG_SERVER_ERROR_BONJOUR;
 				break;
 			}
@@ -445,14 +459,15 @@ void FgAirplayServer::stop()
 
 	// Destroying a service ends its threads, so no callback runs once these
 	// calls have returned. An open session is reported as disconnected first.
-	if (m_pRaop) {
-		raop_destroy(m_pRaop);
-		m_pRaop = NULL;
-	}
-
+	// The AirPlay service goes first: a video request looks at the RAOP one.
 	if (m_pAirplay) {
 		airplay_destroy(m_pAirplay);
 		m_pAirplay = NULL;
+	}
+
+	if (m_pRaop) {
+		raop_destroy(m_pRaop);
+		m_pRaop = NULL;
 	}
 
 	releaseChannel();
@@ -775,6 +790,57 @@ void FgAirplayServer::session_event(void* cls, int event)
 		pServer->m_pCallback->receiverEvent(FG_EVENT_MIRROR_TRANSPORT_LOST);
 		break;
 	}
+}
+
+int FgAirplayServer::video_play(void* cls, const char* url, double startSeconds,
+	const unsigned char* remote, int remotelen)
+{
+	FgAirplayServer* pServer = (FgAirplayServer*)cls;
+	// While one device mirrors, no other may put its video on the screen. The
+	// RAOP service starts after this one and may not exist yet.
+	if (pServer->m_pRaop != NULL) {
+		unsigned char address[16];
+		const int length = raop_get_session_address(pServer->m_pRaop, address, sizeof(address));
+		if (length != 0 && (length != remotelen || memcmp(address, remote, (size_t)length) != 0)) {
+			return 0;
+		}
+	}
+	return pServer->m_pCallback->videoPlay(url, startSeconds) ? 1 : 0;
+}
+
+void FgAirplayServer::video_stop(void* cls)
+{
+	((FgAirplayServer*)cls)->m_pCallback->videoStop();
+}
+
+void FgAirplayServer::video_set_rate(void* cls, double rate)
+{
+	((FgAirplayServer*)cls)->m_pCallback->videoSetRate(rate);
+}
+
+void FgAirplayServer::video_seek(void* cls, double seconds)
+{
+	((FgAirplayServer*)cls)->m_pCallback->videoSeek(seconds);
+}
+
+void FgAirplayServer::video_set_volume(void* cls, double volume)
+{
+	((FgAirplayServer*)cls)->m_pCallback->videoSetVolume(volume);
+}
+
+void FgAirplayServer::video_get_info(void* cls, airplay_video_info_t* info)
+{
+	SFgVideoPlayback playback = {};
+	((FgAirplayServer*)cls)->m_pCallback->videoGetPlayback(&playback);
+	switch (playback.state) {
+	case FG_VIDEO_LOADING: info->state = AIRPLAY_VIDEO_LOADING; break;
+	case FG_VIDEO_READY: info->state = AIRPLAY_VIDEO_READY; break;
+	case FG_VIDEO_FINISHED: info->state = AIRPLAY_VIDEO_FINISHED; break;
+	default: info->state = AIRPLAY_VIDEO_IDLE; break;
+	}
+	info->duration = playback.duration;
+	info->position = playback.position;
+	info->rate = playback.rate;
 }
 
 void FgAirplayServer::log_callback(void* cls, int level, const char* msg)

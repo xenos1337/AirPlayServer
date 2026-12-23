@@ -18,7 +18,8 @@ public:
 	int start(const char* serverName,
 		unsigned int raopPort, unsigned int airplayPort,
 		IAirServerCallback* callback, const char* password,
-		unsigned int displayWidth, unsigned int displayHeight, bool compressedOnly = false);
+		unsigned int displayWidth, unsigned int displayHeight,
+		bool videoStreaming, bool compressedOnly);
 	void stop();
 	// FG_SERVER_OK while both services listen and the receiver is advertised.
 	int health();
@@ -59,6 +60,13 @@ protected:
 		const char* remoteSourceVersion,
 		const char* pairingFingerprint);
 	static void session_event(void* cls, int event);
+	static int video_play(void* cls, const char* url, double startSeconds,
+		const unsigned char* remote, int remotelen);
+	static void video_stop(void* cls);
+	static void video_set_rate(void* cls, double rate);
+	static void video_seek(void* cls, double seconds);
+	static void video_set_volume(void* cls, double volume);
+	static void video_get_info(void* cls, airplay_video_info_t* info);
 	static void log_callback(void* cls, int level, const char* msg);
 
 protected:

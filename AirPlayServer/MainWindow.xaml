@@ -17,6 +17,32 @@
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
         </DockPanel>
 
+        <!-- Below the video: WPF cannot draw over the native window. -->
+        <Border x:Name="StreamBar" DockPanel.Dock="Bottom" Visibility="Collapsed" Padding="12,8"
+                Background="{DynamicResource LayerFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Click="Fullscreen_Click" Padding="10,6" AutomationProperties.Name="Fullscreen"
+                            ToolTip="Fullscreen (F or double-click)">
+                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE740;"/>
+                    </Button>
+                    <Button Click="Disconnect_Click" Padding="10,6" Margin="8,0,0,0"
+                            AutomationProperties.Name="Stop the video" ToolTip="Stop the video">
+                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE71A;"/>
+                    </Button>
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" Text="&#xE767;"
+                           VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock x:Name="StreamVolumeText" DockPanel.Dock="Right" Style="{StaticResource Description}"
+                           VerticalAlignment="Center" Width="44" Margin="8,0,0,0"/>
+                <Slider x:Name="StreamVolumeSlider" Minimum="0" Maximum="100" IsSnapToTickEnabled="True"
+                        TickFrequency="1" ValueChanged="Volume_ValueChanged" VerticalAlignment="Center"
+                        MaxWidth="240" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Volume on this PC" ToolTip="Playback volume on this PC"/>
+            </DockPanel>
+        </Border>
+
         <Border x:Name="ControlsPanel" DockPanel.Dock="Right" Width="320" Visibility="Collapsed" ClipToBounds="True"
                 Background="{DynamicResource LayerFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">

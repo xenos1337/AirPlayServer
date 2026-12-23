@@ -47,6 +47,7 @@ internal sealed class Settings
     public bool ScreenCastEnabled;
     public bool ScreenCastHideInterface = true;
     public bool ScreenCastCropToVideo = true;
+    public bool VideoStreaming;
     public bool RequirePin;
     public bool HidePin = true;
     // The volume the user last chose; see MainWindow for the one in effect.
@@ -94,6 +95,7 @@ internal sealed class Settings
         settings.AutoFullscreenOnConnect = settings.ReadInt("General", "AutoFullscreenOnConnect", 0) != 0;
         settings.MinimizeOnClose = settings.ReadInt("General", "MinimizeOnClose", 0) != 0;
         settings.HideToTrayOnDisconnect = settings.ReadInt("General", "HideToTrayOnDisconnect", 0) != 0;
+        settings.VideoStreaming = settings.ReadInt("General", "VideoStreaming", 0) != 0;
         settings.MatchReceiverMonitor = settings.ReadInt("Display", "MatchReceiverMonitor", 1) != 0;
         settings.CustomWidth = ClampReceiverDimension(settings.ReadInt("Display", "CustomWidth", 1920),
             MinReceiverWidth, MaxReceiverWidth);
@@ -187,6 +189,7 @@ internal sealed class Settings
             ScreenCast = ScreenCastEnabled ? 1 : 0,
             ScreenCastCrop = ScreenCastCropToVideo ? 1 : 0,
             LocalVolume = localVolume,
+            VideoStreaming = VideoStreaming ? 1 : 0,
         };
         // A name the receiver accepts is never longer than this.
         byte[] name = Encoding.UTF8.GetBytes(ReceiverName(hostName));
@@ -248,6 +251,7 @@ internal sealed class Settings
         Write("General", "AutoFullscreenOnConnect", Flag(AutoFullscreenOnConnect));
         Write("General", "MinimizeOnClose", Flag(MinimizeOnClose));
         Write("General", "HideToTrayOnDisconnect", Flag(HideToTrayOnDisconnect));
+        Write("General", "VideoStreaming", Flag(VideoStreaming));
         Write("Display", "MatchReceiverMonitor", Flag(MatchReceiverMonitor));
         Write("Display", "CustomWidth", Number(CustomWidth));
         Write("Display", "CustomHeight", Number(CustomHeight));

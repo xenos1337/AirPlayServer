@@ -17,7 +17,7 @@ public:
 	// receiver could not be started.
 	int start(CSDLPlayer* pPlayer, const char* serverName = NULL,
 		const char* password = NULL, unsigned int displayWidth = 1920,
-		unsigned int displayHeight = 1080);
+		unsigned int displayHeight = 1080, bool videoStreaming = false);
 	void stop();
 	bool isRunning() const { return m_pServer != NULL; }
 	// FG_SERVER_OK while the receiver is listening and advertised.

@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon tray;
     private nint hwnd;
     private VideoHost? videoHost;
+    private VideoHost? streamHost;
     private PinWindow? pinWindow;
     private PerfWindow? perfWindow;
     private ApStats lastStats;
@@ -56,6 +57,9 @@ public partial class MainWindow : Window
     private bool connected;
     private string connectedName = "";
     private bool senderPaused;
+    // A video from a URL is playing. That needs no connected session, and it
+    // is shown instead of a mirrored screen.
+    private bool streaming;
     private string trackTitle = "";
     private string trackArtist = "";
     private string trackAlbum = "";
@@ -153,7 +157,7 @@ public partial class MainWindow : Window
 
     private double DpiScale => VisualTreeHelper.GetDpi(this).DpiScaleX;
 
-    private bool VideoShown => connected && videoReady;
+    private bool VideoShown => connected && videoReady && !streaming;
 
     private bool ControlsWanted => settings.ShowControls || controlsForcedOpen;
 
@@ -181,6 +185,8 @@ public partial class MainWindow : Window
         // part of a window that has a handle.
         videoHost = new VideoHost(Native.GetView()) { Visibility = Visibility.Collapsed };
         VideoArea.Children.Add(videoHost);
+        streamHost = new VideoHost(Native.GetStreamView()) { Visibility = Visibility.Collapsed };
+        VideoArea.Children.Add(streamHost);
 
         UpdateCaptureExclusion();
         UpdateStatsTimer();
@@ -261,6 +267,7 @@ public partial class MainWindow : Window
 
             // Detach WPF from the video window before AirPlayCore destroys it.
             videoHost?.Dispose();
+            streamHost?.Dispose();
             Native.Stop();
         }
         finally
@@ -312,31 +319,74 @@ public partial class MainWindow : Window
         else if (changed)
         {
             SetPictureInPicture(false);
-            if (fullscreen)
-            {
-                ToggleFullscreen();
-            }
             SetCapturePrivacy(false);
             perfWindow?.Close();
-            // A session the user ended from this window leaves it open.
-            bool endedHere = DateTime.UtcNow - sessionEndRequested < SessionEndGrace;
-            sessionEndRequested = default;
-            if (settings.HideToTrayOnDisconnect && !endedHere)
-            {
-                Hide();
-            }
-            RestorePreSessionSize();
             trackInfoTime = default;
             coverArtTime = default;
             SetTrack("", "", "");
             ClearCoverArt();
-            volume = StartVolume;
-            ShowVolume();
-            PushConfig();
+            // Mirroring can end because the device now streams the video.
+            if (!streaming)
+            {
+                LeaveSession();
+            }
             disconnectNotice = true;
             disconnectTimer.Stop();
             disconnectTimer.Start();
             QueueUpdatePrompt();
+        }
+        UpdateView();
+    }
+
+    // Puts the window and the volume back once nothing plays any more.
+    private void LeaveSession()
+    {
+        if (fullscreen)
+        {
+            ToggleFullscreen();
+        }
+        // A session the user ended from this window leaves it open.
+        bool endedHere = DateTime.UtcNow - sessionEndRequested < SessionEndGrace;
+        sessionEndRequested = default;
+        if (settings.HideToTrayOnDisconnect && !endedHere)
+        {
+            Hide();
+        }
+        RestorePreSessionSize();
+        volume = StartVolume;
+        ShowVolume();
+        PushConfig();
+    }
+
+    internal void OnVideoStreamChanged(bool playing)
+    {
+        if (quitting || streaming == playing)
+        {
+            return;
+        }
+        if (playing)
+        {
+            // These belong to the mirrored screen, which is about to be covered.
+            SetPictureInPicture(false);
+            perfWindow?.Close();
+            streaming = true;
+            disconnectTimer.Stop();
+            disconnectNotice = false;
+            InterruptUpdatePrompt();
+            ShowFromTray();
+            if (settings.AutoFullscreenOnConnect && !fullscreen)
+            {
+                ToggleFullscreen();
+            }
+        }
+        else
+        {
+            streaming = false;
+            if (!connected)
+            {
+                LeaveSession();
+                QueueUpdatePrompt();
+            }
         }
         UpdateView();
     }
@@ -375,6 +425,10 @@ public partial class MainWindow : Window
         senderPaused = false;
         sessionVideoSeen = true;
 
+        if (streaming)
+        {
+            return;
+        }
         if (firstFrame && settings.AutoFullscreenOnConnect && !fullscreen)
         {
             ToggleFullscreen();
@@ -761,12 +815,18 @@ public partial class MainWindow : Window
         {
             videoHost.Visibility = showVideo ? Visibility.Visible : Visibility.Collapsed;
         }
-        if (!showVideo && HomePanel.Visibility != Visibility.Visible)
+        if (streamHost != null)
+        {
+            streamHost.Visibility = streaming ? Visibility.Visible : Visibility.Collapsed;
+        }
+        StreamBar.Visibility = streaming && !fullscreen ? Visibility.Visible : Visibility.Collapsed;
+        bool showHome = !showVideo && !streaming;
+        if (showHome && HomePanel.Visibility != Visibility.Visible)
         {
             HomePanel.Visibility = Visibility.Visible;
             HomePanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, FadeDuration));
         }
-        else if (showVideo)
+        else if (!showHome)
         {
             HomePanel.Visibility = Visibility.Collapsed;
         }
@@ -998,15 +1058,16 @@ public partial class MainWindow : Window
 
     internal static int Percent(float value) => (int)(Math.Clamp(value, 0f, 1f) * 100f + 0.5f);
 
-    // The session panel and the audio card each have a slider.
+    // The session panel, the audio card and the bar below a video each have a slider.
     private void ShowVolume()
     {
         bool wasUpdating = updatingControls;
         updatingControls = true;
         VolumeSlider.Value = volume;
         AudioVolumeSlider.Value = volume;
+        StreamVolumeSlider.Value = volume;
         updatingControls = wasUpdating;
-        VolumeText.Text = AudioVolumeText.Text = $"{volume}%";
+        VolumeText.Text = AudioVolumeText.Text = StreamVolumeText.Text = $"{volume}%";
     }
 
     // The user's own choice for the panel, which also ends a forced one.
@@ -1376,7 +1437,7 @@ public partial class MainWindow : Window
             return;
         }
         e.Cancel = true;
-        if (connected)
+        if (connected || streaming)
         {
             // Closing during a session ends it and returns to the home screen.
             EndSession();
@@ -1494,9 +1555,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private void Fullscreen_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleFullscreen();
+    }
+
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
-        if (connected)
+        if (connected || streaming)
         {
             EndSession();
         }

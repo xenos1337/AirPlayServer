@@ -11,7 +11,9 @@
 #include "FgAirplayChannel.h"
 #include "SessionTests.h"
 #include "fake_sender.h"
+#include "airplay.h"
 #include "raop.h"
+#include "plist/plist/plist.h"
 
 namespace {
 
@@ -430,10 +432,207 @@ void checkAudioOnlySession()
 	puts("Validated an audio-only session with PCM audio.");
 }
 
+// What the receiver was asked to do with a video. The HTTP thread writes it
+// before it answers, so the test may read it once the answer is there.
+struct VideoRecorder {
+	std::string url;
+	double start = -1.0, rate = -1.0, position = -1.0, volume = -1.0;
+	int plays = 0, stops = 0;
+	airplay_video_info_t info = {};
+};
+
+int onVideoPlay(void* cls, const char* url, double start, const unsigned char*, int remotelen)
+{
+	VideoRecorder* video = (VideoRecorder*)cls;
+	CHECK(remotelen == 4);
+	video->plays++;
+	video->url = url;
+	video->start = start;
+	video->info.state = AIRPLAY_VIDEO_LOADING;
+	return 1;
+}
+void onVideoStop(void* cls)
+{
+	((VideoRecorder*)cls)->stops++;
+	((VideoRecorder*)cls)->info.state = AIRPLAY_VIDEO_IDLE;
+}
+void onVideoRate(void* cls, double rate) { ((VideoRecorder*)cls)->rate = rate; }
+void onVideoSeek(void* cls, double position) { ((VideoRecorder*)cls)->position = position; }
+void onVideoVolume(void* cls, double volume) { ((VideoRecorder*)cls)->volume = volume; }
+void onVideoInfo(void* cls, airplay_video_info_t* info) { *info = ((VideoRecorder*)cls)->info; }
+
+// One keep-alive connection from 127.0.0.<host>.
+class HttpClient {
+public:
+	HttpClient(unsigned short port, unsigned char host)
+		: m_socket(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP))
+	{
+		CHECK(m_socket != INVALID_SOCKET);
+		const DWORD timeout = kTimeoutMs;
+		setsockopt(m_socket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
+		sockaddr_in address = {};
+		address.sin_family = AF_INET;
+		address.sin_addr.s_addr = htonl(0x7F000000 | host);
+		CHECK(bind(m_socket, (const sockaddr*)&address, sizeof(address)) == 0);
+		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		address.sin_port = htons(port);
+		CHECK(connect(m_socket, (const sockaddr*)&address, sizeof(address)) == 0);
+	}
+
+	~HttpClient() { closesocket(m_socket); }
+
+	// Returns the status code; the body is left in body.
+	int request(const std::string& line, const std::string& data = "")
+	{
+		const std::string message = line + " HTTP/1.1\r\nX-Apple-Session-ID: smoke\r\nContent-Length: " +
+			std::to_string(data.size()) + "\r\n\r\n" + data;
+		CHECK(send(m_socket, message.data(), (int)message.size(), 0) == (int)message.size());
+		std::string reply;
+		size_t end;
+		while ((end = reply.find("\r\n\r\n")) == std::string::npos) {
+			receive(reply);
+		}
+		end += 4;
+		// Every reply but the protocol switch says how long it is; otherwise the
+		// sender would wait for more.
+		const size_t length = reply.find("Content-Length: ");
+		const bool switching = reply.find(" 101 ") != std::string::npos;
+		CHECK(switching || length < end);
+		const size_t bodyLength = switching ? 0 : (size_t)atoi(reply.c_str() + length + 16);
+		while (reply.size() < end + bodyLength) {
+			receive(reply);
+		}
+		body = reply.substr(end);
+		CHECK(body.size() == bodyLength);
+		return atoi(reply.c_str() + 9);
+	}
+
+	bool closed()
+	{
+		char byte;
+		return recv(m_socket, &byte, 1, 0) == 0;
+	}
+
+	std::string body;
+
+private:
+	void receive(std::string& reply)
+	{
+		char buffer[4096];
+		const int count = recv(m_socket, buffer, sizeof(buffer), 0);
+		CHECK(count > 0);
+		reply.append(buffer, (size_t)count);
+	}
+
+	SOCKET m_socket;
+};
+
+std::string playRequest(const char* url, double start)
+{
+	plist_t root = plist_new_dict();
+	plist_dict_set_item(root, "Content-Location", plist_new_string(url));
+	plist_dict_set_item(root, "Start-Position-Seconds", plist_new_real(start));
+	char* data = NULL;
+	uint32_t length = 0;
+	plist_to_bin(root, &data, &length);
+	plist_free(root);
+	CHECK(data != NULL);
+	const std::string request(data, length);
+	free(data);
+	return request;
+}
+
+void checkVideoStreaming()
+{
+	const char address[6] = { 2, 0, 0, 0, 0, 1 };
+	const std::string play = playRequest("https://example.com/video/master.m3u8", 12.5);
+	unsigned short port = 0;
+
+	// Off unless the callbacks are set.
+	airplay_t* airplay = airplay_init(10);
+	CHECK(airplay != NULL);
+	CHECK(airplay_start(airplay, &port, address, sizeof(address)) == 1);
+	{
+		HttpClient sender(port, 1);
+		CHECK(sender.request("GET /server-info") == 200);
+		CHECK(sender.body.find("<integer>1518337766</integer>") != std::string::npos);
+	}
+	airplay_destroy(airplay);
+
+	VideoRecorder video;
+	airplay_video_callbacks_t callbacks = {};
+	callbacks.cls = &video;
+	callbacks.play = onVideoPlay;
+	callbacks.stop = onVideoStop;
+	callbacks.set_rate = onVideoRate;
+	callbacks.seek = onVideoSeek;
+	callbacks.set_volume = onVideoVolume;
+	callbacks.get_info = onVideoInfo;
+	port = 0;
+	airplay = airplay_init(10);
+	CHECK(airplay != NULL);
+	airplay_set_video_callbacks(airplay, &callbacks);
+	CHECK(airplay_start(airplay, &port, address, sizeof(address)) == 1);
+	{
+		HttpClient events(port, 1);
+		CHECK(events.request("POST /reverse") == 101);
+
+		HttpClient sender(port, 1);
+		CHECK(sender.request("GET /server-info") == 200);
+		CHECK(sender.body.find("<integer>1518337783</integer>") != std::string::npos);
+		CHECK(sender.request("GET /playback-info") == 200);
+		CHECK(sender.body.find("<key>readyToPlay</key><false/>") != std::string::npos);
+
+		// Only web addresses are opened, and garbage is refused.
+		CHECK(sender.request("POST /play", playRequest("file:///C:/Windows/win.ini", 0)) == 400);
+		CHECK(sender.request("POST /play", playRequest("mlhls://localhost/master.m3u8", 0)) == 400);
+		CHECK(sender.request("POST /play", "not a property list") == 400);
+		CHECK(sender.request("POST /play") == 400);
+		CHECK(video.plays == 0);
+
+		CHECK(sender.request("POST /play", play) == 200);
+		CHECK(video.url == "https://example.com/video/master.m3u8" && video.start == 12.5);
+		video.info.state = AIRPLAY_VIDEO_READY;
+		video.info.duration = 100.0;
+		video.info.position = 12.5;
+		video.info.rate = 1.0;
+		CHECK(sender.request("GET /playback-info") == 200);
+		CHECK(sender.body.find("<key>readyToPlay</key><true/>") != std::string::npos);
+		CHECK(sender.body.find("<key>position</key><real>12.500000</real>") != std::string::npos);
+		CHECK(sender.request("GET /scrub") == 200);
+		CHECK(sender.body == "duration: 100.000000\r\nposition: 12.500000\r\n");
+
+		CHECK(sender.request("POST /rate?value=0.000000") == 200 && video.rate == 0.0);
+		CHECK(sender.request("POST /scrub?position=42.25") == 200 && video.position == 42.25);
+		CHECK(sender.request("POST /volume?volume=0.5") == 200 && video.volume == 0.5);
+		CHECK(sender.request("POST /rate?value=nan") == 400 && video.rate == 0.0);
+		CHECK(sender.request("POST /scrub?position=-1") == 400 && video.position == 42.25);
+		CHECK(sender.request("PUT /setProperty?actionAtItemEnd") == 200);
+
+		// Another device neither takes the video over nor controls it.
+		HttpClient other(port, 2);
+		CHECK(other.request("POST /play", play) == 453);
+		CHECK(other.request("POST /stop") == 200);
+		CHECK(other.request("GET /playback-info") == 200);
+		CHECK(other.body.find("<key>readyToPlay</key><false/>") != std::string::npos);
+		CHECK(video.plays == 1 && video.stops == 0);
+
+		CHECK(sender.request("POST /stop") == 200 && video.stops == 1);
+		CHECK(other.request("POST /play", play) == 200 && video.plays == 2);
+
+		video.info.state = AIRPLAY_VIDEO_FINISHED;
+		CHECK(other.request("GET /playback-info") == 200 && other.body.empty());
+		CHECK(other.closed());
+	}
+	airplay_destroy(airplay);
+	puts("Validated video streaming requests: play, pause, seek, volume, busy and end.");
+}
+
 } // namespace
 
 int run_session_tests(void)
 {
+	checkVideoStreaming();
 	checkMirrorSession();
 	checkAudioOnlySession();
 	return 0;

@@ -76,6 +76,20 @@
                 </Border>
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
+                        <CheckBox x:Name="VideoStreamingCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
+                                  VerticalAlignment="Center" Click="Option_Click"
+                                  AutomationProperties.Name="Video streaming"/>
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Text="Video streaming (experimental)"/>
+                            <TextBlock Style="{StaticResource Description}"
+                                       Text="Apps can send a video to play here on its own, so the device can be locked. YouTube and protected video such as Netflix do not work. While mirroring, some apps may stream a video instead of showing it in the mirrored screen."/>
+                            <TextBlock x:Name="VideoStreamingPinWarning" Style="{StaticResource Warning}"
+                                       Text="Not available while a PIN is required."/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
                         <CheckBox x:Name="MinimizeOnCloseCheck" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}"
                                   VerticalAlignment="Center" Click="Option_Click"
                                   AutomationProperties.Name="Hide to system tray when closing the window"/>

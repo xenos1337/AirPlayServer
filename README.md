@@ -43,7 +43,8 @@ Portable copies need a writable folder. If Windows needs administrator approval 
 
 ## Features
 
-- Screen mirroring and audio from iOS and macOS; unsupported standalone URL/HLS playback is not advertised
+- Screen mirroring and audio from iOS and macOS
+- Experimental, off by default: videos that apps stream by URL (HTTP and HLS) play on the PC on their own
 - Audio-only AirPlay, such as music sent from Spotify or Apple Music, including Apple Lossless (ALAC) streams. The home screen shows the track, artist and cover art, with play/pause, previous/next and device volume buttons that control the sender
 - 30 and 60 FPS quality presets
 - GPU texture upload and YUV to RGB conversion
@@ -139,6 +140,14 @@ You can change the preset from the session controls while video is playing.
 | Balanced | 60 | Best available | Default setting |
 | Low latency | 60 | Linear | Fastest response |
 
+## Video streaming (experimental)
+
+Turn on `Video streaming` in `Settings` to let apps send a video to the PC the way they do to an Apple TV: tap the AirPlay button in the app's player and choose the receiver. The PC then loads and plays the video itself. The setting is off by default and applies once nothing is connected or playing.
+
+- Works with apps and websites that hand over a normal web address (HTTP or HLS). YouTube and protected video such as Netflix do not work.
+- Not available while `Require PIN` is on.
+- While mirroring, an app may stream its video instead of showing it in the mirrored screen. Turn the setting off if you do not want that.
+
 ## Troubleshooting
 
 ### The device does not appear
@@ -149,6 +158,7 @@ You can change the preset from the session controls while video is playing.
 
 ### The device connects but video or audio does not play
 
+- If only audio plays, the PC was chosen as an audio output. To see the screen, open Control Center, tap `Screen Mirroring` and choose the receiver there.
 - If Windows is running in a virtual machine, use bridged networking instead of NAT.
 - Disconnect any VPN or proxy that may be intercepting the local connection.
 

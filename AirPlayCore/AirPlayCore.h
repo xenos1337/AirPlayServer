@@ -48,6 +48,7 @@ typedef struct ApConfig
 	int screenCast;
 	int screenCastCrop;
 	int localVolume;
+	int videoStreaming;     // Play videos from a URL; no effect with pinEnabled
 } ApConfig;
 
 // Called on native threads. Strings are UTF-8 and only valid during the call.
@@ -75,6 +76,10 @@ typedef struct ApCallbacks
 	// stays connected. No video is shown while paused; videoSizeChanged
 	// follows the first frame after a resume.
 	void(__cdecl* senderPausedChanged)(int paused);
+	// A video from a URL starts (1) or is over (0). It plays in the window
+	// ap_get_stream_view returns, with or without a connected session. Also
+	// called with 1 when one video replaces another.
+	void(__cdecl* videoStreamChanged)(int playing);
 } ApCallbacks;
 
 // Packed to 4 so the layout does not depend on 64-bit field alignment rules,
@@ -129,10 +134,13 @@ AP_API void __cdecl ap_get_monitor_size(HWND window, int* width, int* height);
 
 AP_API int __cdecl ap_start(HWND topLevel, const ApCallbacks* callbacks, const ApConfig* config);
 AP_API HWND __cdecl ap_get_view(void);
+// The child window for videos from a URL. It belongs to the ap_start thread.
+AP_API HWND __cdecl ap_get_stream_view(void);
 AP_API void __cdecl ap_set_config(const ApConfig* config);
 AP_API int __cdecl ap_rotate(void);
 AP_API void __cdecl ap_reset_view(void);
 AP_API void __cdecl ap_restart_receiver(void);
+// Ends the session and a video from a URL.
 AP_API void __cdecl ap_disconnect(void);
 // Queues a DACP command for the sender: "playpause", "nextitem", "previtem",
 // "volumeup" or "volumedown". Sent on a worker thread; failures are logged.

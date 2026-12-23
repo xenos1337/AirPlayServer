@@ -147,6 +147,57 @@ void CAirServerCallback::audioFlushed(const char* remoteName, const char* remote
 	}
 }
 
+bool CAirServerCallback::videoPlay(const char* url, double startSeconds)
+{
+	// The URL can carry access tokens, so it is not logged.
+	DebugLogger::Write("video", "play from %.1f s", startSeconds);
+	return m_pPlayer != NULL && m_pPlayer->videoStream().play(url, startSeconds);
+}
+
+void CAirServerCallback::videoStop()
+{
+	DebugLogger::Write("video", "stop");
+	if (m_pPlayer)
+	{
+		m_pPlayer->videoStream().stop();
+	}
+}
+
+void CAirServerCallback::videoSetRate(double rate)
+{
+	DebugLogger::Write("video", "rate %.2f", rate);
+	if (m_pPlayer)
+	{
+		m_pPlayer->videoStream().setRate(rate);
+	}
+}
+
+void CAirServerCallback::videoSeek(double seconds)
+{
+	DebugLogger::Write("video", "seek to %.1f s", seconds);
+	if (m_pPlayer)
+	{
+		m_pPlayer->videoStream().seek(seconds);
+	}
+}
+
+void CAirServerCallback::videoSetVolume(double volume)
+{
+	DebugLogger::Write("video", "volume %.2f", volume);
+	if (m_pPlayer)
+	{
+		m_pPlayer->videoStream().setSenderVolume(volume);
+	}
+}
+
+void CAirServerCallback::videoGetPlayback(SFgVideoPlayback* playback)
+{
+	if (m_pPlayer)
+	{
+		m_pPlayer->videoStream().getPlayback(playback);
+	}
+}
+
 bool CAirServerCallback::requestPinApproval(const char* remoteAddress, const char* pin)
 {
 	return m_pPlayer != NULL && m_pPlayer->requestPinApproval(remoteAddress, pin);

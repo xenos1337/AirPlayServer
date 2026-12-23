@@ -43,6 +43,13 @@ public:
 	virtual void remoteControlChanged(bool available);
 	virtual void audioFlushed(const char* remoteName, const char* remoteDeviceId);
 
+	virtual bool videoPlay(const char* url, double startSeconds);
+	virtual void videoStop();
+	virtual void videoSetRate(double rate);
+	virtual void videoSeek(double seconds);
+	virtual void videoSetVolume(double volume);
+	virtual void videoGetPlayback(SFgVideoPlayback* playback);
+
 protected:
 	// Media and stream control are only taken from the device whose session
 	// is open, that is between connected() and disconnected().

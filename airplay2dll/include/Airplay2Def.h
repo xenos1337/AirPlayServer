@@ -31,6 +31,21 @@
 // reconnect it.
 #define FG_EVENT_MIRROR_TRANSPORT_LOST 4
 
+// SFgVideoPlayback::state
+#define FG_VIDEO_IDLE 0
+#define FG_VIDEO_LOADING 1
+#define FG_VIDEO_READY 2
+// Reached its end, failed or was closed by the receiver's user.
+#define FG_VIDEO_FINISHED 3
+
+// A video the receiver plays from a URL.
+typedef struct SFgVideoPlayback {
+	int state;
+	double duration;  // Seconds, 0 if unknown
+	double position;  // Seconds
+	double rate;      // 0 while paused
+} SFgVideoPlayback;
+
 typedef struct SFgAudioFrame {
 	unsigned long long pts;
 	unsigned int sampleRate;

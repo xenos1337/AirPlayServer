@@ -22,6 +22,7 @@ internal unsafe struct ApConfig
     public int ScreenCast;
     public int ScreenCastCrop;
     public int LocalVolume;
+    public int VideoStreaming;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -36,6 +37,7 @@ internal unsafe struct ApCallbacks
     public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, void> TrackInfoChanged;
     public delegate* unmanaged[Cdecl]<byte*, int, void> CoverArtChanged;
     public delegate* unmanaged[Cdecl]<int, void> SenderPausedChanged;
+    public delegate* unmanaged[Cdecl]<int, void> VideoStreamChanged;
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -130,6 +132,10 @@ internal static unsafe partial class Native
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial nint GetView();
 
+    [LibraryImport(Core, EntryPoint = "ap_get_stream_view")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial nint GetStreamView();
+
     [LibraryImport(Core, EntryPoint = "ap_set_config")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void SetConfig(ApConfig* config);
@@ -213,6 +219,7 @@ internal static unsafe class NativeCallbacks
             TrackInfoChanged = &OnTrackInfoChanged,
             CoverArtChanged = &OnCoverArtChanged,
             SenderPausedChanged = &OnSenderPausedChanged,
+            VideoStreamChanged = &OnVideoStreamChanged,
         };
     }
 
@@ -298,5 +305,11 @@ internal static unsafe class NativeCallbacks
     private static void OnSenderPausedChanged(int paused)
     {
         Post(w => w.OnSenderPausedChanged(paused != 0));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnVideoStreamChanged(int playing)
+    {
+        Post(w => w.OnVideoStreamChanged(playing != 0));
     }
 }

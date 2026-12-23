@@ -28,7 +28,8 @@ raop_handler_info(raop_conn_t *conn,
 					   char **response_data, int *response_datalen)
 {
 	// Binary plist with display capabilities and the mirroring-only feature mask
-	// from GLOBAL_FEATURES_1/GLOBAL_FEATURES_2.
+	// from GLOBAL_FEATURES_1/GLOBAL_FEATURES_2. The mask is replaced below when
+	// the receiver also plays videos from a URL.
 	char info[] = {0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xdf, 0x10, 0x0f, 0x01, 0x02, 0x03, 0x04, 0x05
 			, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x19, 0x21, 0x22, 0x34, 0x35
 			, 0x35, 0x21, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x5c, 0x61, 0x75, 0x64, 0x69, 0x6f, 0x46
@@ -93,6 +94,10 @@ raop_handler_info(raop_conn_t *conn,
 	if (info_node != NULL) {
 		unsigned char public_key[32];
 		plist_dict_set_item(info_node, "model", plist_new_string(GLOBAL_MODEL));
+		if (conn->raop->video_supported) {
+			plist_dict_set_item(info_node, "features",
+				plist_new_uint(((uint64_t)GLOBAL_FEATURES_2 << 32) | GLOBAL_FEATURES_1 | GLOBAL_FEATURES_VIDEO));
+		}
 		if (conn->raop->name[0] != '\0') {
 			plist_dict_set_item(info_node, "name", plist_new_string(conn->raop->name));
 		}

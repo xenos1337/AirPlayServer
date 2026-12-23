@@ -633,7 +633,7 @@ dnssd_is_registered(dnssd_t *dnssd)
 }
 
 int
-dnssd_register_raop(dnssd_t *dnssd, const char *name, unsigned short port, const char *hwaddr, int hwaddrlen, int password)
+dnssd_register_raop(dnssd_t *dnssd, const char *name, unsigned short port, const char *hwaddr, int hwaddrlen, int password, int video)
 {
 	TXTRecordRef txtRecord;
 	char servname[MAX_SERVNAME];
@@ -657,7 +657,8 @@ dnssd_register_raop(dnssd_t *dnssd, const char *name, unsigned short port, const
 	strncat(servname, "@", sizeof(servname) - strlen(servname) - 1);
 	strncat(servname, name, sizeof(servname) - strlen(servname) - 1);
 
-	snprintf(features, sizeof(features), "0x%X,0x%X", GLOBAL_FEATURES_1, GLOBAL_FEATURES_2);
+	snprintf(features, sizeof(features), "0x%X,0x%X",
+		GLOBAL_FEATURES_1 | (video ? GLOBAL_FEATURES_VIDEO : 0U), GLOBAL_FEATURES_2);
 
 	/* A record that lacks one of its strings is not advertised */
 	dnssd->TXTRecordCreate(&txtRecord, 0, NULL);
@@ -690,7 +691,7 @@ dnssd_register_raop(dnssd_t *dnssd, const char *name, unsigned short port, const
 
 int
 dnssd_register_airplay(dnssd_t *dnssd, const char *name, unsigned short port,
-	const char *hwaddr, int hwaddrlen, int password)
+	const char *hwaddr, int hwaddrlen, int password, int video)
 {
 	TXTRecordRef txtRecord;
 	char deviceid[3*MAX_HWADDR_LEN];
@@ -709,7 +710,8 @@ dnssd_register_airplay(dnssd_t *dnssd, const char *name, unsigned short port,
 		return -1;
 	}
 
-	snprintf(features, sizeof(features), "0x%X,0x%X", GLOBAL_FEATURES_1, GLOBAL_FEATURES_2);
+	snprintf(features, sizeof(features), "0x%X,0x%X",
+		GLOBAL_FEATURES_1 | (video ? GLOBAL_FEATURES_VIDEO : 0U), GLOBAL_FEATURES_2);
 
 	dnssd->TXTRecordCreate(&txtRecord, 0, NULL);
 	if (dnssd_txt_set(dnssd, &txtRecord, "srcvers", GLOBAL_VERSION) ||
