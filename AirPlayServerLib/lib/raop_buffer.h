@@ -39,6 +39,8 @@ int raop_buffer_check_format(raop_buffer_t *raop_buffer, int compression, int sa
  * decoded. */
 int raop_buffer_set_format(raop_buffer_t *raop_buffer, int compression, int samples_per_frame);
 
+/* Whether an RTP packet is the marker senders repeat while they have no audio. */
+int raop_buffer_is_no_data_marker(const unsigned char *data, int datalen);
 /* Decrypts and decodes one RTP packet. Returns 1 if it was stored, 0 if it
  * was ignored and -1 if it is invalid. */
 int raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned short datalen, raop_callbacks_t *callbacks);
