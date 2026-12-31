@@ -521,6 +521,12 @@ seqnum_cmp(unsigned short s1, unsigned short s2)
 }
 
 int
+raop_buffer_is_no_data_marker(const unsigned char *data, int datalen)
+{
+    return datalen == 16 && data[12] == 0x0 && data[13] == 0x68 && data[14] == 0x34 && data[15] == 0x0;
+}
+
+int
 raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned short datalen, raop_callbacks_t *callbacks)
 {
     assert(raop_buffer);
@@ -532,7 +538,7 @@ raop_buffer_queue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned shor
         return -1;
     }
     unsigned short seqnum = (data[2] << 8) | data[3];
-    if (datalen == 16 && data[12] == 0x0 && data[13] == 0x68 && data[14] == 0x34 && data[15] == 0x0) {
+    if (raop_buffer_is_no_data_marker(data, datalen)) {
         return 0;
     }
     int payloadsize = datalen - 12;
