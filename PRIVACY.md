@@ -1,75 +1,86 @@
 # Privacy policy
 
-Last updated: January 2, 2027
+**Everything you send to AirPlay Server stays on your PC. Nobody else gets it, including the developer.**
 
-This policy covers AirPlay Server for Windows (AirPlayServer), published by [xenos1337](https://github.com/xenos1337), version 1.3.4 and later.
+- **No recording.** Your screen, video and audio are shown and played, then gone. They are never saved.
+- **No account.** You never sign up or log in.
+- **No tracking.** There are no ads, analytics or usage reports.
+- **No cloud.** Your device connects to your PC over your own network. The developer has no server that could receive your data.
+- **Nothing sold or shared.** The developer never gets your data, so there is nothing to sell or share.
 
-AirPlay Server runs entirely on your PC. It has no accounts, ads, analytics or telemetry, and there is no server operated by the developer. The developer does not receive, sell or share any of your data.
+**Does the app use the internet?** Only to check GitHub for a new version and download it. You can turn this off: open **Settings**, then turn off **update checks**. Your screen, video, audio and device details are never part of it.
 
-## What the app processes
+There is one optional extra, video streaming, which is off unless you turn it on. It is explained [below](#when-the-app-uses-the-internet).
 
-While a device is connected, the app receives the following from it over your local network:
+The rest of this page has the details. It covers AirPlay Server for Windows (AirPlayServer) version 1.3.4 and later, published by [xenos1337](https://github.com/xenos1337). Last updated January 2, 2027.
 
-- The screen, video and audio you send
+## What the app uses while you are connected
+
+Your iPhone, iPad or Mac sends these to your PC:
+
+- The screen, video and audio you choose to send
 - Track title, artist, album and cover art
-- Device details such as its name, identifier, model, operating system version and IP address
+- Device details: name, identifier, model, system version and IP address
 - Playback state and volume
 
-The app uses this data only to connect, play and show the content, and to control playback. It is kept in memory. The app does not record the screen, video or audio.
+The app needs them to connect and to show and play your content. They are held in memory only, unless you turn on [debug logs](#debug-logs).
 
-## What is stored on your PC
+## What is saved on your PC
 
-| Data | Location | Kept until |
-|------|----------|------------|
-| Settings: receiver name, display, volume, security and update choices, plus the last update check and version notes | `%APPDATA%\AirPlayServer\airplay_settings.ini` | You delete it |
-| A random key that identifies this receiver to your devices | `%APPDATA%\MirrorSim\receiver-pairing-seed.bin` | You delete it |
-| Sign-in entry, only if you turn on starting at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `AirPlayServer` | You turn it off or uninstall the app |
+These files stay on your PC. The app never uploads them.
+
+| What | Where | Kept until |
+|------|-------|------------|
+| Your settings, such as the receiver name, volume and update choices | `%APPDATA%\AirPlayServer\airplay_settings.ini` | You delete it |
+| A random key so your devices recognize this receiver | `%APPDATA%\MirrorSim\receiver-pairing-seed.bin` | You delete it |
+| Start at sign-in, only if you turn it on | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `AirPlayServer` | You turn it off or uninstall the app |
 | Update files, only while an update is being installed (version 1.4.0 and later) | `%TEMP%\AirPlayServer-<id>` | The update finishes or is canceled |
 | Debug logs, only if you turn them on | `%LOCALAPPDATA%\AirPlayServer\logs` | You delete them |
 
-Versions that kept settings next to `AirPlayServer.exe` may have left an `airplay_settings.ini` there.
+Very old versions may have left an `airplay_settings.ini` next to `AirPlayServer.exe`.
 
 ### Debug logs
 
-Debug logging is off by default. It runs only when you start the app with `--debug`, and the app then shows a message with the log file's location.
+Debug logs help find problems. They are off unless you start the app with `--debug`, and the app then tells you where the log file is.
 
-Logs can contain device names, identifiers and IP addresses, AirPlay protocol messages, track title, artist and album, playback and volume events, timing data, and error and crash details. If a device sends a video address the app cannot play, the log includes the start of that address. Logs do not contain the screen, video, audio, cover art or the PIN.
+A log can contain device names, identifiers and IP addresses, AirPlay protocol messages, track title, artist and album, playback and volume events, timing data, and error and crash details. If a device sends a video address the app cannot play, the log includes the start of that address. A log never contains your screen, video, audio, cover art or PIN.
 
-If `%LOCALAPPDATA%` is unavailable, logs are written to `AirPlayServer\logs` in the system temporary folder. Logs are never uploaded or deleted automatically. Check a log for personal details before you share it, for example in a public GitHub issue.
+Logs stay on your PC until you delete them. If you choose to post one, for example in a GitHub issue, check it for personal details first. If `%LOCALAPPDATA%` is unavailable, logs are in `AirPlayServer\logs` in the system temporary folder.
 
-## What leaves your PC
+## When the app uses the internet
 
-**Local network.** So that your devices can find the receiver, the app announces its name and a device identifier on the local network through Apple Bonjour. The name is the PC's name unless you change it. The identifier is normally the PC's network adapter address. The app also exchanges the messages needed for the AirPlay connection with your device.
+| When | Who it contacts | What they see | How to turn it off |
+|------|-----------------|---------------|--------------------|
+| Checking for a new version, about once a day. Version 1.4.0 and later can also download it. | GitHub | Your IP address and the app's version | Turn off update checks in Settings |
+| Video streaming, an experimental feature in version 1.5.0 and later. An app on your device sends a video address and your PC plays the video from there. | The site hosting the video | Your IP address and which video is loaded, as with a web browser | Already off. It runs only if you turn it on in Settings |
+| Running the installer when the .NET 10 Desktop Runtime is missing | Microsoft | Your IP address and the download request | Install .NET 10 yourself first |
 
-**Update checks.** Release versions contact GitHub about once a day to look for a new version. From version 1.4.0, the app also downloads updates from GitHub when you choose to update or turn on automatic updates. GitHub receives your IP address and the app's version. Turn update checks off in Settings.
+These companies handle the requests under their own privacy policies, such as the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement) and the [Microsoft privacy statement](https://privacy.microsoft.com/privacystatement).
 
-**Video streaming (version 1.5.0 and later).** This experimental feature is off by default. When you turn it on and an app on your device sends a video address, your PC loads the video directly from that address. The site hosting it receives your IP address and the request, as it would from a web browser.
+## On your own network
 
-**Installer.** If the .NET 10 Desktop Runtime is missing, the installer downloads it from Microsoft.
+So that your devices can find your PC, the app announces a name and an identifier on your local network through Apple Bonjour. The name is your PC's name unless you change it in Settings. The identifier is normally your PC's network adapter address.
 
-GitHub, Microsoft and video sites handle these requests under their own privacy policies. See the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement) and the [Microsoft privacy statement](https://privacy.microsoft.com/privacystatement).
+Not all AirPlay traffic is encrypted on the local network, so use the app on networks you trust, such as your home Wi-Fi.
 
-## Your controls
+## How you stay in control
 
-- **Connections:** a device can connect only while the app is running. You start each session from your device and can end it from either side.
-- **Require PIN:** off by default. When on, you approve a new connection on the PC and enter a temporary four-digit PIN on the device. The PIN is kept only in memory. Without it, any device that can reach the PC on the network can connect.
-- **Hide PIN from screen capture:** on by default. Keeps the PIN window out of supported screen capture.
-- **Hide from captures:** keeps the receiver window out of supported screen capture during a session.
+- **You start it.** Nothing is sent until you pick your PC on your device. You can stop at any time.
+- **Require PIN** (off by default): you approve each new connection on the PC and enter a four-digit PIN on your device. The PIN is never saved. Without it, any device that can reach your PC on the network can connect.
+- **Hide PIN from screen capture** (on by default): keeps the PIN out of supported screen recordings.
+- **Hide from captures:** keeps the app's window out of supported screen recordings during a session.
 - **Windows Firewall:** the installer allows the app on private and domain networks, not public ones.
-- **Update checks, automatic updates, video streaming and starting at sign-in** can each be turned on or off in Settings where the version has them.
 
-Not all AirPlay traffic is encrypted on the local network, so use the app on networks you trust.
+## Delete everything
 
-## Deleting your data
-
-Uninstalling removes the app, its firewall rule and the sign-in entry. Settings, the receiver key and any debug logs stay. To remove them, quit the app and delete these folders:
+Uninstalling removes the app, its firewall rule and the sign-in entry. To remove the saved files too, quit the app and delete these folders:
 
 - `%APPDATA%\AirPlayServer`
 - `%APPDATA%\MirrorSim` (also used by MirrorSim, if you have it installed)
 - `%LOCALAPPDATA%\AirPlayServer`
 
-The developer holds no data about you, so there is nothing to request or delete elsewhere.
+The developer has no data about you, so there is nothing else to delete.
 
-## Changes and contact
+## Questions and changes
 
-Changes to this policy are published on this page, and its [history](https://github.com/xenos1337/AirPlayServer/commits/master/PRIVACY.md) shows every earlier version. For questions, open an issue on [GitHub](https://github.com/xenos1337/AirPlayServer/issues). Issues are public, so leave out personal details.
+Ask in a [GitHub issue](https://github.com/xenos1337/AirPlayServer/issues). Issues are public, so leave out personal details. Changes to this policy appear on this page, with every earlier version in its [history](https://github.com/xenos1337/AirPlayServer/commits/master/PRIVACY.md).
