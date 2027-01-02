@@ -220,6 +220,10 @@ AirPlayServer/
 
 Bug reports, feature requests, and pull requests are welcome. Follow the existing C++ and Windows API style, test on Windows 10 or 11, and update the documentation when behavior changes.
 
+## Privacy
+
+AirPlayServer has no accounts, telemetry or developer-run server. The [privacy policy](PRIVACY.md) lists what it processes, what it stores on your PC and when it connects to the internet.
+
 ## License
 
 Repository-authored code is provided under the MIT license. The receiver also
